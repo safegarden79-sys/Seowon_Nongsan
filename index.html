@@ -435,7 +435,12 @@ table.xl tr.reauc .price{color:var(--dim)}
 .cyhead{background:#FFF1DF;border-radius:8px;padding:10px;font-size:13.5px;font-weight:800;color:#8A4B00;margin-bottom:8px}
 .cyhead small{font-weight:600;color:#8A4B00}
 /* 품목별 거래처 필요분 칸 */
-.invgh.lotgh{align-items:center;gap:6px;flex-wrap:nowrap}
+.invgh.lotgh{align-items:center;gap:6px;flex-wrap:nowrap;margin-bottom:2px}
+.selbtn{flex:none;font-size:11px;font-weight:700;line-height:1;padding:3px 7px;border-radius:99px;border:1px solid #CCC;background:#FFF;color:#555}
+.selbtn.has{border-color:#8A4B00;color:#8A4B00;background:#FFF4E5}
+.selbtn.on{background:#555;border-color:#555;color:#FFF}
+.invgrp>.needrow{display:flex;margin:0 0 3px 2px}
+table.xl.lot.ro .ckh,table.xl.lot.ro td.ck,table.xl.lot.ro .nbh,table.xl.lot.ro td.nb,table.xl.lot.ro .pkh,table.xl.lot.ro td.pk{display:none}
 .invgh.lotgh>b{flex:none;white-space:nowrap}
 .needrow{display:flex;flex:1 1 auto;min-width:0;flex-wrap:nowrap;align-items:center;gap:4px;padding:0;margin:0;overflow-x:auto;white-space:nowrap;font-size:11.5px;color:#000;-webkit-overflow-scrolling:touch}
 .needrow .ndlab{flex:none;font-weight:800;color:#555;display:inline-flex;flex-direction:column;line-height:1.05;font-size:11px}
@@ -543,7 +548,7 @@ table.xl.ff td,table.xl.ff th{padding:4px 5px}
 .invtools{display:flex;gap:6px;margin-bottom:10px}
 .invtools button{flex:1;padding:9px 6px;border-radius:9px;font-size:12px;font-weight:700;
   background:var(--surface);border:1px solid var(--line);color:var(--muted)}
-.invgrp{margin-bottom:14px}
+.invgrp{margin-bottom:6px}
 .invgh{display:flex;align-items:baseline;gap:8px;margin:0 0 5px 2px}
 .invgh b{font-size:14px;color:var(--accent)}
 .invgh span{font-size:11px;color:var(--muted)}
@@ -1304,6 +1309,17 @@ let r1Open=false;
 const NEED_GRADES=["특","상"];
 let needDirty=false;
 const NEED_CUST=["segyero","chorok","ilil"];   // 품목 제목 옆 필요분 칸: 세계로·초록·일일향 (배추전은 빼 달라고 함, 저장된 값은 그대로)
+const needOpen=new Set();     // 선출(거래처 필요분) 칸을 펼친 품목 — 이 폰에서만
+function needBtn(item){
+  const v=(((state.need||{})[lotDate]||{})[item])||{};
+  const tot=Object.values(v).reduce((a,x)=>a+(Number(x)||0),0);
+  return `<button class="selbtn${needOpen.has(item)?" on":""}${tot?" has":""}" data-ntog="${esc(item)}">선출${tot?` ${tot}`:""} ${needOpen.has(item)?"▴":"▾"}</button>`;
+}
+document.getElementById("lotlist").addEventListener("click",e=>{
+  const b=e.target.closest("[data-ntog]"); if(!b) return;
+  e.stopPropagation();
+  const k=b.dataset.ntog; needOpen.has(k)?needOpen.delete(k):needOpen.add(k); render();
+},true);
 function needRow(item){
   const v=(((state.need||{})[lotDate]||{})[item])||{};
   /* 품목 이름 옆 한 줄: 세계 [특]/[상] 초록 [특]/[상] 일일 [특]/[상] */
@@ -1386,10 +1402,13 @@ function renderLots(chips){
   const buy=rows.filter(l=>!isReauc(l)&&!l._carry);     // 재경매 줄·전날에서 넘어온 대기 줄은 합계에서 뺀다
   const tq=buy.reduce((a,l)=>a+(Number(l.qty)||0),0), ta=buy.reduce((a,l)=>a+lotAmt(l),0);
   const grpHTML=(g,withNeed)=>{
+    /* 챙길 수 있는 줄(오늘 작업 목록)이 하나도 없는 표 = 지난 날짜 보기 전용 → 체크·주석·대기 열을 뺀다(ro) */
+    const ro=!g.rows.some(l=>l._live);
     return `<div class="invgrp">
-    <div class="invgh lotgh"><b>${esc(g.title)}</b>${withNeed===true?needRow(g.title):""}</div>
-    <div class="xwrap"><table class="xl lot"><thead><tr>
-      <th></th><th>번호</th><th class="xw">생산자</th><th>단량·등급</th><th>수량</th><th class="sph">가게출</th><th class="sph">타출</th><th class="sph">잔여</th><th>경락단가 ▲</th><th></th><th class="pkh">대기</th>
+    <div class="invgh lotgh"><b>${esc(g.title)}</b>${withNeed===true?needBtn(g.title):""}</div>
+    ${withNeed===true&&needOpen.has(g.title)?needRow(g.title):""}
+    <div class="xwrap"><table class="xl lot${ro?" ro":""}"><thead><tr>
+      <th class="ckh"></th><th>번호</th><th class="xw">생산자</th><th>단량·등급</th><th>수량</th><th class="sph">가게출</th><th class="sph">타출</th><th class="sph">잔여</th><th>경락단가 ▲</th><th class="nbh"></th><th class="pkh">대기</th>
     </tr></thead><tbody>${g.rows.map(lotRow).join("")}</tbody>
     </table></div></div>`;};
   const hasLive=all.some(l=>l._live);
