@@ -566,6 +566,8 @@ table.xl.lot td.xw{white-space:nowrap;max-width:none}   /* 생산자 이름은 �
 table.xl.lot th,table.xl.lot td{padding:1px 1px;line-height:1.2}   /* 칸이 많아 여백을 줄여 한 줄로 · 줄 높이도 글자에 맞춰 최소로 */
 table.xl.lot th{font-size:10px;padding:3px 1px}
 table.xl.lot td.xw{font-size:12.5px}
+table.xl.lot td.gr{padding:1px 3px;font-weight:700}
+table.xl.lot td.un{padding:1px 3px}
 table.xl.lot td.ck{width:22px}
 table.xl.lot .ckb{width:22px;height:24px}
 table.xl.lot .ckb i{width:16px;height:16px}
@@ -1014,14 +1016,15 @@ function lotRow(l){
       <td class="ck">${live?`<button class="ckb" data-act="lottoggle" aria-label="챙김"><i>✓</i></button>`:""}</td>
       <td class="c no mono">${esc(l.no||"")}</td>
       <td class="xw">${esc(l.who||"-")}${re?`<span class="retag">재경매</span>`:""}${l._carry?`<span class="cytag">${esc(l._cyTxt||"어제")}</span>`:""}${l._moved?`<span class="cytag mv">→ ${esc(mmdd(l._moved).replace("-","/"))} 이관</span>`:""}</td>
-      <td class="c">${esc([unitTxt(l.unit),l.grade].filter(Boolean).join(", "))}</td>
+      <td class="c gr">${esc(l.grade||"")}</td>
+      <td class="c un">${esc(unitTxt(l.unit))}</td>
       <td class="r qn">${l.qty}</td>
       ${spCells(l)}
       <td class="r"><b class="price">${won(l.price)}</b></td>
       <td class="nb">${live?`<button class="nbtn" data-act="lotnote" aria-label="주석">+</button>`:""}</td>
       <td class="pk">${live?`<div class="pkx">${l._carry?`<button class="xferb" data-act="xfer" aria-label="이관">이관</button>`:""}<button class="pkb" data-act="pickup" aria-label="대기"><i>★</i></button></div>`:""}</td></tr>
-    ${note?`<tr class="noterow ${mkCls(l)}" data-id="${esc(l.id)}"><td></td><td colspan="10">✎ ${esc(note.text||note)}</td></tr>`:""}
-    ${live&&openLotNote===l.id?`<tr class="edrow" data-id="${esc(l.id)}"><td colspan="11">
+    ${note?`<tr class="noterow ${mkCls(l)}" data-id="${esc(l.id)}"><td></td><td colspan="11">✎ ${esc(note.text||note)}</td></tr>`:""}
+    ${live&&openLotNote===l.id?`<tr class="edrow" data-id="${esc(l.id)}"><td colspan="12">
       <textarea id="lta-${esc(l.id)}" placeholder="주석 (예: 파렛트 아래쪽, 3개 파손)">${esc(note?(note.text||note):"")}</textarea>
       <div class="ebtns"><button class="ebtn g" data-act="lncancel">닫기</button><button class="ebtn r" data-act="lotdel">이 줄 삭제</button><button class="ebtn y" data-act="lnsave">주석 저장</button></div>
     </td></tr>`:""}`;
@@ -1408,7 +1411,7 @@ function renderLots(chips){
     <div class="invgh lotgh"><b>${esc(g.title)}</b>${withNeed===true?needBtn(g.title):""}</div>
     ${withNeed===true&&needOpen.has(g.title)?needRow(g.title):""}
     <div class="xwrap"><table class="xl lot${ro?" ro":""}"><thead><tr>
-      <th class="ckh"></th><th>번호</th><th class="xw">생산자</th><th>단량·등급</th><th>수량</th><th class="sph">가게출</th><th class="sph">타출</th><th class="sph">잔여</th><th>경락단가 ▲</th><th class="nbh"></th><th class="pkh">대기</th>
+      <th class="ckh"></th><th>번호</th><th class="xw">생산자</th><th>등급</th><th>단량</th><th>수량</th><th class="sph">가게출</th><th class="sph">타출</th><th class="sph">잔여</th><th>경락단가 ▲</th><th class="nbh"></th><th class="pkh">대기</th>
     </tr></thead><tbody>${g.rows.map(lotRow).join("")}</tbody>
     </table></div></div>`;};
   const hasLive=all.some(l=>l._live);
