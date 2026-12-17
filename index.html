@@ -342,6 +342,10 @@ footer{position:fixed;left:0;right:0;bottom:0;z-index:20;background:rgba(255,255
 .pickbtn{display:inline-block;padding:12px 18px;margin:4px 6px 0 0;border-radius:12px;font-size:15px;font-weight:800;
   background:var(--surface2);border:1px solid var(--line);color:var(--text)}
 .pickbtn.on{background:var(--warn);border-color:var(--warn);color:#2A2116}
+.logline{font-size:13px;padding:7px 2px;border-bottom:1px solid var(--line);line-height:1.4}
+.logline .lt{color:var(--dim);font-size:11.5px;margin-right:6px;font-variant-numeric:tabular-nums}
+.logline b{margin-right:3px}
+#logbtn small{font-weight:500;color:var(--muted);margin-left:6px}
 .feed{border-radius:12px;background:var(--surface);border:1px solid var(--line);padding:10px 12px;margin-bottom:8px}
 .feed div{font-size:12px;color:var(--muted);padding:3px 0}
 .feed b{color:var(--text)}
@@ -439,7 +443,7 @@ table.xl tr.reauc .price{color:var(--dim)}
 .needrow .nd{flex:none;display:inline-flex;align-items:center;gap:1px}
 .needrow .nd b{font-size:11.5px;margin-right:2px}
 .needrow .nd i{font-style:normal;color:#999;font-size:10px;margin:0 -1px}
-.needrow .nd input{width:23px;height:24px;padding:0;font-size:13px;text-align:center;border:1px solid #CCC;border-radius:4px;background:#FFFFFF;color:#000}
+.needrow .nd input{width:23px;height:15px;line-height:15px;padding:0;font-size:11.5px;text-align:center;border:1px solid #CCC;border-radius:4px;background:#FFFFFF;color:#000}
 .needrow .nd input::placeholder{color:#C8C8C8;font-size:10px}
 .needrow .nd-segyero b{color:#2A64B8}.needrow .nd-ilil b{color:#C2557E}.needrow .nd-baechu b{color:#B57A10}.needrow .nd-chorok b{color:#2F7D3D}
 .needrow .ndtot{flex:none;margin-left:auto;font-weight:800;color:#8A4B00}
@@ -554,20 +558,20 @@ table.xl td.xw{font-weight:800;font-size:13px;max-width:92px;
   white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
 /* 낙찰 내역 표는 한 낙찰 = 한 줄 (시장은 줄 색으로 구분, 거래금액은 소계·합계에만) */
 table.xl.lot td.xw{white-space:nowrap;max-width:none}   /* 생산자 이름은 자르지 않는다 — 칸이 이름 길이만큼 넓어진다 */
-table.xl.lot th,table.xl.lot td{padding:4px 1px}   /* 칸이 많아 여백을 줄여 한 줄로 */
+table.xl.lot th,table.xl.lot td{padding:1px 1px;line-height:1.2}   /* 칸이 많아 여백을 줄여 한 줄로 · 줄 높이도 글자에 맞춰 최소로 */
 table.xl.lot th{font-size:10px;padding:3px 1px}
 table.xl.lot td.xw{font-size:12.5px}
 table.xl.lot td.ck{width:22px}
-table.xl.lot .ckb{width:22px}
+table.xl.lot .ckb{width:22px;height:24px}
 table.xl.lot .ckb i{width:16px;height:16px}
 table.xl.lot td.nb{width:18px}
-table.xl.lot .nbtn{width:18px}
+table.xl.lot .nbtn{width:18px;height:24px;line-height:1}
 table.xl.lot td.pk{width:26px}
-table.xl.lot .pkb{width:26px}
+table.xl.lot .pkb{width:26px;height:24px}
 table.xl.lot .pkb i{width:18px;height:18px}
 table.xl.lot td.no{font-size:9.5px;letter-spacing:-.4px}
 table.xl.lot td.sp{padding:1px;width:26px}
-table.xl.lot td.sp input{width:26px;height:26px;padding:0;margin:0;font-size:13px;font-weight:700;text-align:center;border:1px solid #CCC;border-radius:4px;background:#FFFFFF;color:#000;-moz-appearance:textfield}
+table.xl.lot td.sp input{width:26px;height:22px;padding:0;margin:0;font-size:13px;font-weight:700;text-align:center;border:1px solid #CCC;border-radius:4px;background:#FFFFFF;color:#000;-moz-appearance:textfield}
 table.xl.lot td.sp input::-webkit-outer-spin-button,table.xl.lot td.sp input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 table.xl.lot th.sph{font-size:9.5px;letter-spacing:-.3px}
 table.xl.lot td.spl{font-weight:800;font-size:13.5px;color:var(--ok)}
@@ -620,8 +624,8 @@ tr.mk-dong .waitb:active{background:var(--dong-pick);color:#FFFFFF}
 
   <!-- 한 화면에 낙찰 내역(그 안에 챙길 품목) → 재고 관리 순서로 이어진다. 아래 버튼은 그 구역으로 바로 내려가는 바로가기 -->
   <div class="tabs">
-    <button class="tab on" data-jump="lotview">📦 낙찰 내역</button>
-    <button class="tab" data-jump="prepview">✅ 챙길 품목</button>
+    <button class="tab on" data-jump="prepview">✅ 챙길 품목</button>
+    <button class="tab" data-jump="lotview">📦 낙찰 내역</button>
     <button class="tab" data-jump="invview">📋 재고 관리</button>
   </div>
 
@@ -643,23 +647,23 @@ tr.mk-dong .waitb:active{background:var(--dong-pick);color:#FFFFFF}
     <div id="carlist"></div>
   </div>
 
+  <!-- ✅ 챙길 품목 = 거래처 주문 원본(붙여 넣은 글·사진). 낙찰 내역과 같은 단계의 구역, 화면 맨 위.
+       예전 준비 양식 표(세계로·일일향·초록 칸, 📷 주문 올리기)는 요청으로 지웠다 -->
+  <section id="prepview" class="sec">
+    <button class="sechead" data-fold="prep"><b>✅ 챙길 품목</b><span class="secsub" id="prepsub"></span><i class="secarr">▾</i></button>
+    <div class="secbody">
+      <div id="ckview" class="ckview"></div>
+    </div>
+  </section>
+
   <section id="lotview" class="sec">
     <button class="sechead" data-fold="lot"><b>📦 낙찰 내역</b><span class="secsub" id="lotsub"></span><i class="secarr">▾</i></button>
     <div class="secbody">
-    <!-- ✅ 챙길 품목 = 거래처 주문 원본(붙여 넣은 글·사진). 낙찰내역조회 날짜 줄 바로 위.
-         예전 준비 양식 표(세계로·일일향·초록 칸, 📷 주문 올리기)는 요청으로 지웠다 -->
-    <section id="prepview" class="sec">
-      <button class="sechead" data-fold="prep"><b>✅ 챙길 품목</b><span class="secsub" id="prepsub"></span><i class="secarr">▾</i></button>
-      <div class="secbody">
-        <div id="ckview" class="ckview"></div>
-      </div>
-    </section>
     <div class="datebar">
       <span class="dtitle">낙찰내역조회</span>
       <button class="datebtn" id="datebtn">📅 <span id="datetxt">날짜</span></button>
     </div>
     <div class="chips mktchips" id="mktchips"></div>
-    <p class="hint" id="pollstat"></p>
     <div class="chips" id="lotchips"></div>
     <p class="hint" id="lotstat"></p>
     <div id="lotlist"></div>
@@ -725,6 +729,13 @@ tr.mk-dong .waitb:active{background:var(--dong-pick);color:#FFFFFF}
     <div id="ordprev"></div>
     <label class="hint" id="ordaddwrap"><input type="checkbox" id="ordadd"> 이미 적힌 수량에 더하기 (끄면 덮어씀)</label>
     <div class="ebtns"><button class="ebtn y" id="ordapply">✅ 준비 양식에 넣기</button></div>
+  </div>
+</div>
+
+<div id="logsheet" class="modal hidden">
+  <div class="sheet">
+    <div class="sheethead"><b>📜 작업 기록</b><button class="ebtn g" id="logclose">닫기</button></div>
+    <div id="logbody"></div>
   </div>
 </div>
 
@@ -1241,11 +1252,23 @@ function bindEmpty(){const b=document.getElementById("resetview"); if(b)b.onclic
   query="";filter="all";lotMkt="all";document.getElementById("q").value="";
   document.getElementById("qclear").classList.add("hidden");render();};}
 
+/* 누가 무엇을 챙겼는지 등 작업 기록 — 화면에는 버튼 하나만, 누르면 전체 기록(서버가 최근 60개 보관) 창 */
+function logLine(l){
+  const t=new Date(l.at).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
+  return `<div class="logline"><span class="lt">${esc(t)}</span><b>${esc(l.by)}</b> ${esc(l.text)}</div>`;
+}
 function renderFeed(){
   const w=document.getElementById("feedwrap"); if(!w) return;
-  w.innerHTML=liveLog.length?`<div class="feed">${liveLog.slice(0,6).map(l=>
-      `<div><b>${esc(l.by)}</b> ${esc(l.text)} · ${ago(l.at)}</div>`).join("")}</div>`:"";
+  w.innerHTML=`<button class="panelbtn" id="logbtn">📜 작업 기록 보기 <small>${liveLog.length?`최근: ${esc(liveLog[0].by)} · ${ago(liveLog[0].at)}`:"없음"}</small> <span class="arrow">▸</span></button>`;
+  const sh=document.getElementById("logsheet");
+  if(sh&&!sh.classList.contains("hidden")) document.getElementById("logbody").innerHTML=liveLog.length?liveLog.map(logLine).join(""):`<p class="hint">기록이 없습니다</p>`;
 }
+document.addEventListener("click",e=>{
+  if(e.target.closest("#logbtn")){
+    document.getElementById("logbody").innerHTML=liveLog.length?liveLog.map(logLine).join(""):`<p class="hint">기록이 없습니다</p>`;
+    document.getElementById("logsheet").classList.remove("hidden");
+  } else if(e.target.closest("#logclose")||e.target.id==="logsheet") document.getElementById("logsheet").classList.add("hidden");
+});
 
 /* ==================== 낙찰 내역 — 날짜별 조회 ====================
    예전 캘린더 탭을 낙찰 내역 안으로 합쳤다. 위쪽 날짜를 누르면 동화청과 낙찰내역조회처럼
@@ -1851,8 +1874,8 @@ document.querySelector(".tabs").addEventListener("click",e=>{
 /* 지금 보고 있는 구역에 맞춰 위 버튼에 밑줄 */
 function markJump(){
   const top=(parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--hh"))||0)+40;
-  let cur="lotview";
-  ["lotview","prepview","invview"].forEach(id=>{ if(document.getElementById(id).getBoundingClientRect().top<=top) cur=id; });
+  let cur="prepview";
+  ["prepview","lotview","invview"].forEach(id=>{ if(document.getElementById(id).getBoundingClientRect().top<=top) cur=id; });
   document.querySelectorAll(".tabs .tab").forEach(t=>t.classList.toggle("on",t.dataset.jump===cur));
 }
 window.addEventListener("scroll",()=>requestAnimationFrame(markJump),{passive:true});
