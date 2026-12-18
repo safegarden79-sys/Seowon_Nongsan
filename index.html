@@ -66,6 +66,11 @@ h1{font-size:20px;margin:2px 0 0;color:var(--text)}
 .secsub{flex:1;font-size:12px;color:var(--muted);font-weight:600}
 .secarr{font-style:normal;color:var(--dim);font-size:14px}
 .sec.folded .secbody{display:none}
+/* 접힌 챙길 품목 = 버튼 한 줄 */
+#prepview.folded>.sechead{border:1px solid var(--line);border-radius:12px;background:var(--panel,#F4F5F7);padding:9px 12px;margin:6px 0 4px}
+#prepview.folded>.sechead b{font-size:15px}
+#prepview>.sechead .secsub{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#prepview>.sechead b{flex:none}
 .sec.folded .secarr{transform:rotate(-90deg)}
 .sec .chips{margin-top:0}
 .mktchips{padding-bottom:6px}
@@ -1888,7 +1893,7 @@ function renderFooter(){
 document.querySelector(".tabs").addEventListener("click",e=>{
   const b=e.target.closest(".tab"); if(!b)return;
   const sec=document.getElementById(b.dataset.jump);
-  /* 챙길 품목은 낙찰 내역 안에 있으니 바깥 구역이 접혀 있으면 같이 편다 */
+  /* 접혀 있으면 편다 (챙길 품목 버튼도 이걸로 펼쳐진다) */
   for(let p=sec;p;p=p.parentElement.closest(".sec"))
     if(p.classList.contains("folded")) toggleFold(p.querySelector(".sechead").dataset.fold,false);
   sec.querySelector(".sechead").scrollIntoView({behavior:"smooth",block:"start"});
@@ -1903,7 +1908,7 @@ function markJump(){
 window.addEventListener("scroll",()=>requestAnimationFrame(markJump),{passive:true});
 /* 구역 접기·펴기 — 앱을 새로 열면 챙길 품목·재고 관리는 접힌 채로 시작한다(낙찰 내역만 펼침).
    열어 둔 동안(새 판 자동 적용으로 다시 읽을 때 포함)은 sessionStorage 로 지금 상태를 유지한다. */
-const FOLD_DEFAULT={prep:false,inv:true};
+const FOLD_DEFAULT={prep:true,inv:true};   // 챙길 품목도 접힌 버튼으로 시작 — 눌렀을 때만 펼친다 (2026-12-18 요청)
 let folds=Object.assign({},FOLD_DEFAULT);
 try{ const f=sessionStorage.getItem("seowon-folds"); if(f) folds=JSON.parse(f); }catch(e){}
 function toggleFold(k,on){
