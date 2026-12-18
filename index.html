@@ -2702,7 +2702,7 @@ function askNotifOnce(){
 
 /* ---------- 이름 고르기 ----------
    사무실에서 쓰는 다섯 사람. 예전 A·B·C 로 골라 둔 폰은 켤 때 다시 고르게 한다. */
-const USERS=["호열","상혁","상용","부장님","사장님"];
+const USERS=["호열","상혁","부장님","사장님"];   // 상용은 2026-12-18 요청으로 뺐다
 function openPick(){
   const box=document.getElementById("pickbtns");
   box.innerHTML=USERS.map(n=>`<button class="pickbtn ${me===n?"on":""}" data-n="${esc(n)}">${esc(n)}</button>`).join("");
@@ -2730,7 +2730,7 @@ document.getElementById("pickok").onclick=()=>{
 document.getElementById("mename").onclick=openPick;
 document.getElementById("connstat").onclick=openPick;
 
-if(["A","B","C"].includes(me)){ me=""; localStorage.removeItem(UKEY); }
+if(["A","B","C","상용"].includes(me)){ me=""; localStorage.removeItem(UKEY); }   // 뺀 이름으로 저장된 폰은 이름을 다시 고르게 한다
 document.getElementById("mename").textContent=me||"이름";
 if(!me) openPick(); else { connect(); askNotifOnce(); }
 
