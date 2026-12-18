@@ -355,6 +355,15 @@ footer{position:fixed;left:0;right:0;bottom:0;z-index:20;background:rgba(255,255
 .feed div{font-size:12px;color:var(--muted);padding:3px 0}
 .feed b{color:var(--text)}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:60;display:flex;align-items:flex-end}
+.modal.devwait{z-index:90;background:rgba(0,0,0,.75)}
+.devcode{font-size:44px;font-weight:800;letter-spacing:10px;text-align:center;margin:10px 0 4px;font-variant-numeric:tabular-nums}
+.devrow{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.devrow.pend{border-color:#C46A00;background:#FFF4E5}
+.devrow .dinfo{flex:1;min-width:160px;font-size:13px;line-height:1.4}
+.devrow .dinfo b{font-size:15px}
+.devrow .dcode{font-size:20px;font-weight:800;letter-spacing:3px;color:#C46A00}
+.devrow button{font-size:13px;padding:6px 10px}
+#devalert{display:block;width:100%;margin:6px 0;padding:10px;border-radius:10px;border:2px solid #C46A00;background:#FFF4E5;color:#8A4B00;font-weight:800;font-size:15px}
 .sheet{background:var(--bg);width:100%;max-height:90vh;overflow:auto;border-radius:18px 18px 0 0;
   padding:16px 16px calc(20px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
 .sheethead{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
@@ -741,6 +750,22 @@ tr.mk-dong .waitb:active{background:var(--dong-pick);color:#FFFFFF}
     <div id="ordprev"></div>
     <label class="hint" id="ordaddwrap"><input type="checkbox" id="ordadd"> 이미 적힌 수량에 더하기 (끄면 덮어씀)</label>
     <div class="ebtns"><button class="ebtn y" id="ordapply">✅ 준비 양식에 넣기</button></div>
+  </div>
+</div>
+
+<!-- 🔐 기기 승인 대기 — 승인 전에는 이 창만 보인다(닫을 수 없음) -->
+<div id="devwait" class="modal devwait hidden">
+  <div class="sheet">
+    <div class="sheethead"><b>🔐 이 기기 승인 대기</b></div>
+    <div id="devwaitbody"></div>
+  </div>
+</div>
+<!-- 🔐 기기 관리 (관리자 폰에서만) -->
+<div id="devsheet" class="modal hidden">
+  <div class="sheet">
+    <div class="sheethead"><b>🔐 기기 관리</b><button class="ebtn g" id="devclose">닫기</button></div>
+    <p class="hint">새 기기 화면의 <b>확인 번호</b>를 그 사람에게 물어 같은지 보고 수락하세요.</p>
+    <div id="devlist"></div>
   </div>
 </div>
 
@@ -1272,7 +1297,7 @@ function logLine(l){
 }
 function renderFeed(){
   const w=document.getElementById("feedwrap"); if(!w) return;
-  w.innerHTML=`<button class="panelbtn" id="logbtn">📜 작업 기록 보기 <small>${liveLog.length?`최근: ${esc(liveLog[0].by)} · ${ago(liveLog[0].at)}`:"없음"}</small> <span class="arrow">▸</span></button>`;
+  w.innerHTML=(dev&&dev.admin?`<button class="panelbtn" id="devbtn">🔐 기기 관리 <small>${devPend?`대기 ${devPend}건`:"승인된 폰 보기·해제"}</small> <span class="arrow">▸</span></button>`:"")+`<button class="panelbtn" id="logbtn">📜 작업 기록 보기 <small>${liveLog.length?`최근: ${esc(liveLog[0].by)} · ${ago(liveLog[0].at)}`:"없음"}</small> <span class="arrow">▸</span></button>`;
   const sh=document.getElementById("logsheet");
   if(sh&&!sh.classList.contains("hidden")) document.getElementById("logbody").innerHTML=liveLog.length?liveLog.map(logLine).join(""):`<p class="hint">기록이 없습니다</p>`;
 }
@@ -2110,6 +2135,9 @@ const UKEY="seowon-user", SKEY="seowon-server";
 let me=localStorage.getItem(UKEY)||"";
 let serverUrl=localStorage.getItem(SKEY)|| (location.protocol.startsWith("http")?location.origin:"");
 let online=false, pending=[], liveLog=[], es=null;
+/* 🔐 기기 승인 — 원래 이 폰에 이름이 저장돼 있었으면(기능이 켜지기 전부터 쓰던 폰) 처음 48시간은 서버가 바로 들인다 */
+const hadUserBefore=!!localStorage.getItem(UKEY);
+let dev=null, devPend=0;
 try{ pending=JSON.parse(localStorage.getItem("seowon-pending")||"[]"); }catch(e){ pending=[]; }
 
 const savePending=()=>{ try{ localStorage.setItem("seowon-pending",JSON.stringify(pending)); }catch(e){} };
@@ -2559,12 +2587,15 @@ function connect(){
     /* 챙길 품목(선입선출)은 출고 기록·품목 통계도 쓰므로 처음 붙을 때 한 번 받아 둔다 */
     if(shippedRows===null) loadShipped().then(()=>render()); };
   es.onmessage=e=>{ try{ applyServer(JSON.parse(e.data)); setConn(true); }catch(err){} };
+  es.addEventListener("dev",()=>refreshDevPending());
   es.addEventListener("poll",e=>{ try{ const j=JSON.parse(e.data); pollers=j.pollers||{}; if(j.now) clockSkew=j.now-Date.now(); renderSess(); setConn(true); }catch(err){} });
   /* 브라우저는 끊긴 뒤 한 번 다시 붙어 보다가 서버가 아직 안 떠 있으면(재배포·재시작 중)
      연결을 아예 닫아 버리고 다시 시도하지 않는다. 그러면 새로고침 전까지 '오프라인'으로 멈추므로,
      닫혔으면 우리가 3초→6초→…최대 30초 간격으로 다시 붙는다. */
-  es.onerror=()=>{ setConn(false); if(es.readyState===2) scheduleReconnect(); };
+  es.onerror=()=>{ setConn(false); if(es.readyState===2){ devStillOK(); scheduleReconnect(); } };
 }
+/* 연결이 끊겼을 때 승인이 풀린 건 아닌지 본다 (풀렸으면 승인 대기 창) */
+async function devStillOK(){ try{ const d=await devMe(); if(d.status!=="ok"){ dev=d; showDevWait(); } }catch(e){} }
 let retryMs=3000, retryTimer=null;
 function scheduleReconnect(){
   if(retryTimer) return;
@@ -2709,6 +2740,92 @@ function askNotifOnce(){
   if(st==="off"&&!localStorage.getItem(NKEY)) setTimeout(openNotif,800);
 }
 
+/* ---------- 🔐 기기 승인 ---------- */
+async function devModel(){
+  try{ if(navigator.userAgentData&&navigator.userAgentData.getHighEntropyValues){
+    const h=await navigator.userAgentData.getHighEntropyValues(["model"]); if(h.model) return h.model; } }catch(e){}
+  return "";
+}
+async function devMe(){
+  const r=await fetch(serverUrl+"/api/dev/me",{cache:"no-store",credentials:"include"}); return r.json();
+}
+async function devRegister(legacy){
+  const r=await fetch(serverUrl+"/api/dev/register",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({user:me,model:await devModel(),legacy:!!legacy})});
+  return r.json();
+}
+let devPoll=null, started=false;
+function showDevWait(){
+  const b=document.getElementById("devwaitbody");
+  if(dev&&dev.status==="no"){
+    b.innerHTML=`<p class="hint">이 기기는 승인되지 않았습니다. 필요하면 다시 요청하세요.</p>
+      <button class="bigbtn accent" id="devretry">다시 요청하기</button><button class="bigbtn" id="devrename">이름 바꾸기</button>`;
+  } else {
+    b.innerHTML=`<p class="hint"><b>${esc(me)}</b> 이름으로 이 기기(${esc((dev&&dev.model)||"")})의 접속을 요청했습니다.
+      관리자(호열) 폰에서 <b>수락</b>하면 바로 열립니다.</p>
+      <p class="hint" style="margin-top:8px">확인 번호 — 관리자가 물으면 알려 주세요</p>
+      <div class="devcode">${esc((dev&&dev.code)||"----")}</div>
+      <button class="bigbtn" id="devrename">이름 바꾸기</button>`;
+  }
+  document.getElementById("devwait").classList.remove("hidden");
+  if(!devPoll) devPoll=setInterval(devCheck,4000);
+}
+function devReady(){
+  document.getElementById("devwait").classList.add("hidden");
+  if(devPoll){ clearInterval(devPoll); devPoll=null; }
+  if(!started){ started=true; connect(); askNotifOnce(); }
+  renderFeed(); if(dev&&dev.admin) refreshDevPending();
+}
+/* 이 기기가 승인됐는지 확인하고, 아직 요청 전이면 요청한다 */
+async function devCheck(){
+  if(!serverUrl||!me) return;
+  try{
+    dev=await devMe();
+    if(dev.status==="none"||(dev.status!=="no"&&dev.user!==me)) dev=await devRegister(hadUserBefore&&dev.status==="none");
+    if(dev.status==="ok") devReady(); else showDevWait();
+  }catch(e){ if(!started){ started=true; connect(); } }   // 서버에 못 붙으면 평소처럼 오프라인 표시(오프라인 대기열은 그대로)
+}
+document.getElementById("devwait").addEventListener("click",async e=>{
+  if(e.target.id==="devretry"){ try{ dev=await devRegister(false); }catch(err){} showDevWait(); }
+  if(e.target.id==="devrename"){ document.getElementById("devwait").classList.add("hidden"); openPick(); }
+});
+/* 관리자: 대기 중인 기기 수 · 목록 */
+async function refreshDevPending(){
+  if(!(dev&&dev.admin)) return;
+  try{ const j=await (await fetch(serverUrl+"/api/dev/list",{cache:"no-store",credentials:"include"})).json();
+    devList=j.devices||[]; devPend=devList.filter(d=>d.status==="pending").length; }catch(e){}
+  renderDevAlert(); renderFeed(); if(!document.getElementById("devsheet").classList.contains("hidden")) renderDevList();
+}
+let devList=[];
+function renderDevAlert(){
+  let a=document.getElementById("devalert");
+  if(!(dev&&dev.admin&&devPend)){ if(a) a.remove(); return; }
+  if(!a){ a=document.createElement("button"); a.id="devalert"; const t=document.querySelector(".tabs"); t.parentNode.insertBefore(a,t.nextSibling); }
+  a.textContent=`🔐 새 기기 접속 요청 ${devPend}건 — 눌러서 확인`;
+}
+const devAgo=t=>t?new Date(t).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}):"";
+function renderDevList(){
+  const ST={pending:"대기",ok:"승인됨",no:"거절됨"};
+  document.getElementById("devlist").innerHTML=devList.length?devList.map(d=>`<div class="devrow ${d.status==="pending"?"pend":""}">
+    <div class="dinfo"><b>${esc(d.user)}</b> · ${esc(d.model||"")}${d.app?` · ${esc(d.app)}`:""}<br>
+      ${ST[d.status]||d.status} · 요청 ${devAgo(d.at)}${d.seen?` · 마지막 접속 ${devAgo(d.seen)}`:""}${d.by?` · ${esc(d.by)}`:""}${d.id===(dev&&dev.id)?" · <b>이 폰</b>":""}</div>
+    ${d.status==="pending"?`<span class="dcode">${esc(d.code)}</span>`:""}
+    ${d.id===(dev&&dev.id)?"":`${d.status!=="ok"?`<button class="ebtn y" data-dv="ok" data-id="${esc(d.id)}">수락</button>`:""}${d.status!=="no"?`<button class="ebtn r" data-dv="no" data-id="${esc(d.id)}">${d.status==="ok"?"승인 해제":"거절"}</button>`:""}<button class="ebtn g" data-dv="del" data-id="${esc(d.id)}">목록에서 지우기</button>`}
+  </div>`).join(""):`<p class="hint">등록된 기기가 없습니다</p>`;
+}
+document.addEventListener("click",async e=>{
+  if(e.target.closest("#devalert")||e.target.closest("#devbtn")){ await refreshDevPending(); renderDevList(); document.getElementById("devsheet").classList.remove("hidden"); return; }
+  if(e.target.id==="devclose"||e.target.id==="devsheet"){ document.getElementById("devsheet").classList.add("hidden"); return; }
+  const b=e.target.closest("[data-dv]"); if(!b) return;
+  const d=devList.find(x=>x.id===b.dataset.id); if(!d) return;
+  const act=b.dataset.dv;
+  if(act==="ok"&&!confirm(`${d.user} · ${d.model}\n확인 번호 ${d.code} 가 그 폰 화면의 번호와 같나요? 수락할까요?`)) return;
+  if(act==="no"&&!confirm(`${d.user} · ${d.model} 을(를) ${d.status==="ok"?"승인 해제":"거절"}할까요? 그 폰은 바로 앱을 못 보게 됩니다.`)) return;
+  if(act==="del"&&!confirm(`${d.user} · ${d.model} 을(를) 목록에서 지울까요? 그 폰은 다시 요청해야 합니다.`)) return;
+  try{ await fetch(serverUrl+"/api/dev/decide",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:d.id,act})}); }catch(err){ alert("처리하지 못했습니다"); }
+  refreshDevPending();
+});
+
 /* ---------- 이름 고르기 ----------
    사무실에서 쓰는 사람들. 예전 A·B·C 로 골라 둔 폰은 켤 때 다시 고르게 한다. */
 const USERS=["호열","상혁","부장님","사장님"];   // 상용은 2026-12-18 요청으로 뺐다
@@ -2733,15 +2850,14 @@ document.getElementById("pickok").onclick=()=>{
   localStorage.setItem(UKEY,me);
   document.getElementById("mename").textContent=me;
   document.getElementById("pick").classList.add("hidden");
-  connect();
-  askNotifOnce();
+  devCheck();      // 🔐 승인된 기기면 바로 연결, 아니면 승인 대기 창
 };
 document.getElementById("mename").onclick=openPick;
 document.getElementById("connstat").onclick=openPick;
 
 if(["A","B","C","상용"].includes(me)){ me=""; localStorage.removeItem(UKEY); }   // 뺀 이름으로 저장된 폰은 이름을 다시 고르게 한다
 document.getElementById("mename").textContent=me||"이름";
-if(!me) openPick(); else { connect(); askNotifOnce(); }
+if(!me) openPick(); else devCheck();
 
 render(); renderFooter();
 

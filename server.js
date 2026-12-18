@@ -75,6 +75,10 @@ if (!state.round1)  state.round1 = {};    // 1차 반입완료 — 낙찰 날짜
 if (!state.split)   state.split = {};     // 낙찰 줄별 가게출·타출 수량 — id → {s: 가게출, o: 타출} (잔여 = 수량 − 둘)
 if (!state.reauc)   state.reauc = {};     // 재경매로 분류한 줄 (지난 날짜 합계에도 쓰이므로 기록처럼 남긴다)
 if (!state.pushSubs) state.pushSubs = {};
+/* 🔐 기기 승인 (2026-12-18) — 새 폰은 관리자(호열) 폰에서 수락해야 앱을 볼 수 있다.
+   기기 id 는 폰 쿠키(sdev)에 두고, state.devices[id] = {user, model, ua, code, status: pending|ok|no, at, by, seen}. */
+if (!state.devices) state.devices = {};
+if (!state.devGateSince) state.devGateSince = Date.now();   // 이 기능이 처음 켜진 때 — 이때부터 48시간은 원래 쓰던 폰을 그대로 들인다
 if (!state.fifo)    state.fifo = {};      // 선입선출 준비표 — 경매일 → 품목 → {plan, memo, done, by, at}
 if (!state.prep)    state.prep = {};      // 경매 전 준비 양식 — 경매일 → 줄(품목|규격) → 칸 → 수량 (화면에서는 뺐다)
 /* ✅ 챙길 품목 = 거래처 주문 원본 — 경매일 → { segyero|ilil|chorok: {imgs:[{f,by,at}], text, by, at} }
@@ -226,9 +230,59 @@ const clients = new Set();
    자료에는 안 싣는다. 캘린더는 /api/history*, 재고 관리의 출고 기록은 /api/shipped 로
    필요할 때만 따로 받아간다. */
 const payload = () => {
-  const { history, shipped, pushSubs, ...rest } = state;
+  const { history, shipped, pushSubs, devices, devGateSince, ...rest } = state;
   return Object.assign({ build: BUILD, now: Date.now(), vision: !!VISION_KEY }, rest);   // 판 번호·서버 시각·글자 인식기 유무를 얹어 보낸다
 };
+/* ---------- 🔐 기기 승인 ---------- */
+const DEV_ADMINS = ["호열"];                     // 이 이름으로 승인된 폰이 다른 폰을 수락·거절한다
+const DEV_LEGACY_MS = 48 * 3600e3;               // 기능이 켜진 뒤 48시간은 '원래 쓰던 폰'(이름이 저장돼 있던 폰)을 바로 들인다
+/* 수집기(PC)는 쿠키가 없다 — 낙찰·신호·백필 조작만 기기 승인 없이 받는다 */
+const POLLER_OPS = new Set(["lots", "poll", "histlots"]);
+function cookieOf(req, k) {
+  const m = String(req.headers.cookie || "").match(new RegExp("(?:^|;\\s*)" + k + "=([^;]+)"));
+  return m ? decodeURIComponent(m[1]) : null;
+}
+function devOf(req) {
+  const id = cookieOf(req, "sdev");
+  const d = id && state.devices[id];
+  if (d) d.seen = Date.now();
+  return d ? Object.assign({ id }, d) : null;
+}
+const devOK = d => !!(d && d.status === "ok");
+const devAdmin = d => devOK(d) && DEV_ADMINS.includes(d.user);
+function modelOf(ua) {
+  ua = String(ua || "");
+  const a = ua.match(/Android [\d.]+;(?: [^;)]*;)*? ?([^;)]+?)(?: Build\/[^;)]*)?\)/);
+  if (/iPhone/.test(ua)) return "아이폰";
+  if (/iPad/.test(ua)) return "아이패드";
+  if (a && a[1] && !/^(K|wv|Linux)$/.test(a[1].trim())) return a[1].trim();
+  if (/Android/.test(ua)) return "안드로이드";
+  if (/Windows/.test(ua)) return "윈도우 PC";
+  if (/Macintosh/.test(ua)) return "맥";
+  return "알 수 없는 기기";
+}
+const devPublic = (id, d) => ({ id, user: d.user, model: d.model, code: d.code, status: d.status, at: d.at, by: d.by, seen: d.seen, app: d.app });
+/* 관리자 폰에 '새 기기 접속 요청' 알림 — 화면은 SSE(event: dev), 휴대폰 알림은 관리자 폰의 웹 푸시 */
+function announceDevice(id, d) {
+  const line = "event: dev\ndata: " + JSON.stringify({ pending: Object.values(state.devices).filter(x => x.status === "pending").length }) + "\n\n";
+  for (const res of clients) { if (devAdmin(res.dev)) try { res.write(line); } catch (e) {} }
+  const msg = { title: "🔐 새 기기 접속 요청", body: `${d.user} 이름으로 · ${d.model}\n확인 번호 ${d.code} — SEOWONY 를 열어 수락하세요`, tag: "dev-" + id, at: Date.now() };
+  const subject = state.publicUrl || "https://seowon-nongsan.local";
+  for (const [ep, sub] of Object.entries(state.pushSubs)) {
+    const sd = sub.dev && state.devices[sub.dev];
+    if (!(sd && sd.status === "ok" && DEV_ADMINS.includes(sd.user))) continue;
+    webpush.send(sub.sub, msg, VAPID, subject).then(r => { if (r.gone) { delete state.pushSubs[ep]; persist(); } });
+  }
+}
+/* 승인이 풀린 기기의 실시간 연결은 바로 끊는다 */
+function dropDevice(id) {
+  for (const res of clients) if (res.dev && res.dev.id === id) { try { res.end(); } catch (e) {} clients.delete(res); }
+}
+function denyJSON(res, d) {
+  res.writeHead(403, { "Content-Type": TYPES[".json"] });
+  res.end(JSON.stringify({ ok: false, device: d ? d.status : "none", error: "이 기기는 아직 승인되지 않았습니다" }));
+}
+
 function broadcast() {
   const msg = "data: " + JSON.stringify(payload()) + "\n\n";
   for (const res of clients) { try { res.write(msg); } catch (e) { clients.delete(res); } }
@@ -654,6 +708,75 @@ const server = http.createServer((req, res) => {
     return res.end(JSON.stringify(v ? { ...v, url: "/app/SEOWONY.apk" } : { error: "앱 판 정보 없음" }));
   }
 
+  /* 🔐 기기 승인 API */
+  if (u.pathname === "/api/dev/me") {
+    const d = devOf(req);
+    res.writeHead(200, { "Content-Type": TYPES[".json"], "Cache-Control": "no-store" });
+    return res.end(JSON.stringify(d ? { ok: true, ...devPublic(d.id, d), admin: devAdmin(d) } : { ok: true, status: "none" }));
+  }
+  if (u.pathname === "/api/dev/register" && req.method === "POST") {
+    let body = "";
+    req.on("data", c => { body += c; if (body.length > 4e3) req.destroy(); });
+    req.on("end", () => {
+      let j = {}; try { j = JSON.parse(body || "{}"); } catch (e) {}
+      const user = String(j.user || "").trim().slice(0, 12);
+      if (!user) { res.writeHead(400, { "Content-Type": TYPES[".json"] }); return res.end(JSON.stringify({ ok: false, error: "이름이 없습니다" })); }
+      let d = devOf(req), id = d && d.id;
+      if (!id) id = crypto.randomBytes(16).toString("hex");
+      const cur = state.devices[id];
+      if (cur && cur.status === "ok" && cur.user === user) {          // 이미 승인된 폰이 같은 이름으로 다시 오면 그대로
+        if (j.model) cur.model = String(j.model).slice(0, 40);
+      } else {
+        const legacy = !!j.legacy && Date.now() - state.devGateSince < DEV_LEGACY_MS && !cur;
+        const ua = String(req.headers["user-agent"] || "").slice(0, 200);
+        state.devices[id] = {
+          user, model: String(j.model || modelOf(ua)).slice(0, 40), ua, app: /SeowonApp|; wv\)/.test(ua) ? "안드로이드 앱" : "",
+          code: String(crypto.randomInt(1000, 10000)), status: legacy ? "ok" : "pending",
+          at: Date.now(), by: legacy ? "(원래 쓰던 폰 — 자동 승인)" : "", seen: Date.now()
+        };
+        bump("기기", legacy ? `${user} · ${state.devices[id].model} 원래 쓰던 폰으로 자동 승인` : `${user} · ${state.devices[id].model} 접속 요청 (번호 ${state.devices[id].code})`);
+        persist();
+        if (!legacy) announceDevice(id, state.devices[id]);
+      }
+      res.writeHead(200, { "Content-Type": TYPES[".json"], "Cache-Control": "no-store",
+        "Set-Cookie": `sdev=${id}; Path=/; Max-Age=315360000; SameSite=Lax; HttpOnly${(req.headers["x-forwarded-proto"] || "") === "https" ? "; Secure" : ""}` });
+      res.end(JSON.stringify({ ok: true, ...devPublic(id, state.devices[id]), admin: devAdmin({ id, ...state.devices[id] }) }));
+    });
+    return;
+  }
+  if (u.pathname === "/api/dev/list") {
+    const d = devOf(req);
+    if (!devAdmin(d)) return denyJSON(res, d);
+    res.writeHead(200, { "Content-Type": TYPES[".json"], "Cache-Control": "no-store" });
+    return res.end(JSON.stringify({ ok: true, me: d.id, devices: Object.entries(state.devices).map(([id, x]) => devPublic(id, x)).sort((a, b) => b.at - a.at) }));
+  }
+  if (u.pathname === "/api/dev/decide" && req.method === "POST") {
+    const d = devOf(req);
+    if (!devAdmin(d)) return denyJSON(res, d);
+    let body = "";
+    req.on("data", c => { body += c; if (body.length > 2e3) req.destroy(); });
+    req.on("end", () => {
+      let j = {}; try { j = JSON.parse(body || "{}"); } catch (e) {}
+      const t = state.devices[j.id];
+      if (!t || j.id === d.id) { res.writeHead(400, { "Content-Type": TYPES[".json"] }); return res.end(JSON.stringify({ ok: false, error: "그 기기를 찾지 못했습니다" })); }
+      if (j.act === "ok") { t.status = "ok"; t.by = d.user; t.decidedAt = Date.now(); bump(d.user, `기기 수락: ${t.user} · ${t.model}`); }
+      else if (j.act === "no") { t.status = "no"; t.by = d.user; t.decidedAt = Date.now(); dropDevice(j.id); bump(d.user, `기기 거절·해제: ${t.user} · ${t.model}`); }
+      else if (j.act === "del") { delete state.devices[j.id]; dropDevice(j.id); bump(d.user, `기기 목록에서 지움: ${t.user} · ${t.model}`); }
+      persist(); broadcast();
+      res.writeHead(200, { "Content-Type": TYPES[".json"] });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    return;
+  }
+  /* 승인된 기기만 자료를 본다. (/api/health·/api/app·/api/push/key·/api/notify·화면 파일은 그대로 열어 둔다 —
+     /api/notify 는 안드로이드 앱의 알림 서비스가 쿠키 없이 붙는 곳이라 막으면 알림이 끊긴다) */
+  const GATED = ["/api/state", "/api/stream", "/api/history", "/api/itemstats", "/api/shipped", "/api/ordimg", "/api/push/subscribe", "/api/push/test", "/api/ocr"];
+  if (GATED.some(g => u.pathname === g || u.pathname.startsWith(g + "/")) || u.pathname.startsWith("/ordimg/")) {
+    const d = devOf(req);
+    if (!devOK(d)) return denyJSON(res, d);
+    req.dev = d;
+  }
+
   if (u.pathname === "/api/state") {
     res.writeHead(200, { "Content-Type": TYPES[".json"] });
     return res.end(JSON.stringify(payload()));
@@ -695,7 +818,7 @@ const server = http.createServer((req, res) => {
         if (!ep || !/^https:\/\//.test(ep)) throw new Error();
         if (u.pathname.endsWith("/subscribe")) {
           if (!j.sub.keys || !j.sub.keys.p256dh || !j.sub.keys.auth) throw new Error();
-          state.pushSubs[ep] = { sub: { endpoint: ep, keys: j.sub.keys }, user: String(j.user || "?").slice(0, 12), at: Date.now() };
+          state.pushSubs[ep] = { sub: { endpoint: ep, keys: j.sub.keys }, user: String(j.user || "?").slice(0, 12), dev: req.dev && req.dev.id, at: Date.now() };
           /* VAPID 'sub' 에 넣을 이 서버 주소 (사람 이메일 대신 서버 주소를 쓴다) */
           const proto = req.headers["x-forwarded-proto"] || "https";
           if (req.headers.host) state.publicUrl = `${proto}://${req.headers.host}`;
@@ -755,6 +878,7 @@ const server = http.createServer((req, res) => {
     });
     res.write("retry: 3000\n\n");
     res.write("data: " + JSON.stringify(payload()) + "\n\n");
+    res.dev = req.dev;
     clients.add(res);
     const ping = setInterval(() => { try { res.write(": ping\n\n"); } catch (e) {} }, 25000);
     req.on("close", () => { clearInterval(ping); clients.delete(res); });
@@ -835,7 +959,11 @@ const server = http.createServer((req, res) => {
     req.on("end", () => {
       try {
         const { user, ops, sentAt } = JSON.parse(body);
-        (ops || []).forEach(op => applyOp(user, op, { sentAt }));
+        const d = devOf(req);
+        /* 승인된 폰은 무엇이든, 쿠키 없는 수집기(PC)는 낙찰·신호·백필만. 승인 안 된 폰이 보낸 조작은 버린다 */
+        const allowed = devOK(d) ? (ops || []) : d ? [] : (ops || []).filter(op => op && POLLER_OPS.has(op.t));
+        if ((ops || []).length && !allowed.length) return denyJSON(res, d);
+        allowed.forEach(op => applyOp(devOK(d) ? d.user : user, op, { sentAt }));
         res.writeHead(200, { "Content-Type": TYPES[".json"] });
         res.end(JSON.stringify({ ok: true, version: state.version }));
       } catch (e) {

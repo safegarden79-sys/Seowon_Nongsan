@@ -72,6 +72,23 @@ poller 가 그 역할을 대신하게 되어 앱에서 완전히 제거했습니
 바로가기이고, 지금 보이는 구역에 밑줄이 간다(`markJump`). 각 구역 머리(`.sechead`)를 누르면 접고 편다. 앱을 새로 열면 재고 관리는 접힌 채 시작한다
 (`FOLD_DEFAULT`, 열어 둔 동안만 sessionStorage `seowon-folds` 로 유지).
 
+## 🔐 기기 승인 (2026-12-18) — 비밀번호 대신 호열 폰에서 수락
+
+새 폰(또는 새 브라우저)은 이름을 골라도 **관리자 폰에서 수락해야** 자료를 볼 수 있다.
+- 기기 id 는 서버가 주는 쿠키 `sdev`(HttpOnly, 10년). 서버 `state.devices[id] = {user, model, ua, app, code, status: pending|ok|no, at, by, seen}` — SSE·`/api/state` 에는 싣지 않는다.
+- 폰: 켜면 `devCheck()` → `GET /api/dev/me`. 아직이면 `POST /api/dev/register {user, model, legacy}` → 승인 대기 창(`#devwait`, 닫을 수 없음)에
+  **확인 번호 4자리**(`code`)와 기기 이름이 뜨고 4초마다 다시 확인한다. 수락되면 그때 `connect()`·알림 묻기를 시작한다(`devReady`).
+- 관리자 = `DEV_ADMINS`(호열) 이름으로 승인된 기기. 새 요청이 오면 관리자 화면 위에 `🔐 새 기기 접속 요청 N건` 띠(`#devalert`, SSE `event: dev`)와
+  관리자 폰의 웹 푸시(구독에 `dev` id 를 같이 저장해 관리자 기기만 골라 보낸다). 낙찰 표 아래 `🔐 기기 관리`(`#devbtn` → `#devsheet`):
+  기기마다 이름·모델·요청/마지막 접속 시각·확인 번호 + `수락`·`거절/승인 해제`·`목록에서 지우기`(`POST /api/dev/decide {id, act: ok|no|del}`).
+  해제하면 그 폰의 실시간 연결을 바로 끊는다(`dropDevice`).
+- **승인된 폰이 이름을 바꾸면 다시 승인 대기**가 된다(다른 사람 이름, 특히 호열로 바꿔 관리자가 되는 것을 막음). 조작(op)의 사람 이름은 서버가 그 기기의 이름으로 적는다.
+- 막는 곳: `/api/state`·`/api/stream`·`/api/history*`·`/api/itemstats`·`/api/shipped`·`/api/ordimg`·`/ordimg/*`·`/api/push/subscribe|test`·`/api/op`.
+  열어 둔 곳: 화면 파일, `/api/health`, `/api/app`, `/api/push/key`, `/api/notify`(안드로이드 앱 알림 서비스는 쿠키가 없어 막으면 알림이 끊긴다).
+- **수집기(PC)는 쿠키가 없다** → `/api/op` 에서 쿠키 없는 요청은 `lots`·`poll`·`histlots` 만 받는다(`POLLER_OPS`). 승인 안 된 폰 쿠키가 붙은 조작은 전부 버린다.
+- 처음 켤 때 잠기지 않게: 기능이 켜진 뒤 48시간(`DEV_LEGACY_MS`, 기준 `state.devGateSince`) 동안은 **이 기능 전부터 이름이 저장돼 있던 폰**(`legacy`)을 바로 승인한다.
+  호열 폰도 이렇게 관리자가 된다. 48시간이 지나면 모든 새 기기는 수락을 거쳐야 한다.
+
 ## 🔄 연결 버튼 (오른쪽 위 '오프라인' 왼쪽)
 
 서버 연결이 끊겼거나 서울청과·동화청과 수집기가 초록이 아닐 때만 보인다(`needReconn`). 누르면 SSE 를 새로 붙이고
