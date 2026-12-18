@@ -1,6 +1,6 @@
 # 서원농산 작업 체크 — 이 폴더에 대한 안내
 
-가락시장 중도매인 사무실(서원농산)에서 호열·상혁·상용·부장님·사장님 다섯 사람이 함께 쓰는
+가락시장 중도매인 사무실(서원농산)에서 호열·상혁·부장님·사장님 네 사람이 함께 쓰는
 상차 체크 / 낙찰 내역 공유 앱입니다.
 
 ## 앱 이름 · 아이콘
@@ -71,6 +71,23 @@ poller 가 그 역할을 대신하게 되어 앱에서 완전히 제거했습니
 순서로 이어진다. `render()` 가 세 구역을 모두 그린다. 머리의 세 버튼(`.tabs [data-jump]`)은 탭이 아니라 그 구역으로 내려가는
 바로가기이고, 지금 보이는 구역에 밑줄이 간다(`markJump`). 각 구역 머리(`.sechead`)를 누르면 접고 편다. 앱을 새로 열면 재고 관리는 접힌 채 시작한다
 (`FOLD_DEFAULT`, 열어 둔 동안만 sessionStorage `seowon-folds` 로 유지).
+
+## 🔐 기기 승인 (2026-12-18) — 비밀번호 대신 호열 폰에서 수락
+
+새 폰(또는 새 브라우저)은 이름을 골라도 **관리자 폰에서 수락해야** 자료를 볼 수 있다.
+- 기기 id 는 서버가 주는 쿠키 `sdev`(HttpOnly, 10년). 서버 `state.devices[id] = {user, model, ua, app, code, status: pending|ok|no, at, by, seen}` — SSE·`/api/state` 에는 싣지 않는다.
+- 폰: 켜면 `devCheck()` → `GET /api/dev/me`. 아직이면 `POST /api/dev/register {user, model, legacy}` → 승인 대기 창(`#devwait`, 닫을 수 없음)에
+  **확인 번호 4자리**(`code`)와 기기 이름이 뜨고 4초마다 다시 확인한다. 수락되면 그때 `connect()`·알림 묻기를 시작한다(`devReady`).
+- 관리자 = `DEV_ADMINS`(호열) 이름으로 승인된 기기. 새 요청이 오면 관리자 화면 위에 `🔐 새 기기 접속 요청 N건` 띠(`#devalert`, SSE `event: dev`)와
+  관리자 폰의 웹 푸시(구독에 `dev` id 를 같이 저장해 관리자 기기만 골라 보낸다). 낙찰 표 아래 `🔐 기기 관리`(`#devbtn` → `#devsheet`):
+  기기마다 이름·모델·요청/마지막 접속 시각·확인 번호 + `수락`·`거절/승인 해제`·`목록에서 지우기`(`POST /api/dev/decide {id, act: ok|no|del}`).
+  해제하면 그 폰의 실시간 연결을 바로 끊는다(`dropDevice`).
+- **승인된 폰이 이름을 바꾸면 다시 승인 대기**가 된다(다른 사람 이름, 특히 호열로 바꿔 관리자가 되는 것을 막음). 조작(op)의 사람 이름은 서버가 그 기기의 이름으로 적는다.
+- 막는 곳: `/api/state`·`/api/stream`·`/api/history*`·`/api/itemstats`·`/api/shipped`·`/api/ordimg`·`/ordimg/*`·`/api/push/subscribe|test`·`/api/op`.
+  열어 둔 곳: 화면 파일, `/api/health`, `/api/app`, `/api/push/key`, `/api/notify`(안드로이드 앱 알림 서비스는 쿠키가 없어 막으면 알림이 끊긴다).
+- **수집기(PC)는 쿠키가 없다** → `/api/op` 에서 쿠키 없는 요청은 `lots`·`poll`·`histlots` 만 받는다(`POLLER_OPS`). 승인 안 된 폰 쿠키가 붙은 조작은 전부 버린다.
+- 처음 켤 때 잠기지 않게: 기능이 켜진 뒤 48시간(`DEV_LEGACY_MS`, 기준 `state.devGateSince`) 동안은 **이 기능 전부터 이름이 저장돼 있던 폰**(`legacy`)을 바로 승인한다.
+  호열 폰도 이렇게 관리자가 된다. 48시간이 지나면 모든 새 기기는 수락을 거쳐야 한다.
 
 ## 🔄 연결 버튼 (오른쪽 위 '오프라인' 왼쪽)
 
@@ -191,6 +208,8 @@ history 는 하루치가 쌓이면 꽤 커질 수 있어서 실시간 SSE 로 �
   화면(index.html)은 앱을 보고 있을 때 새 낙찰 id 가 생기면 `playChime()` 으로 같은 소리를 낸다(`chimeOnNewLots`, 처음 불러올 때는 안 울림,
   안드로이드 앱 알림을 켠 폰은 앱 알림이 울리므로 화면은 조용). 아이폰 웹 푸시는 iOS 가 소리를 바꿀 수 없어 기본 알림음.
   `🔔 알림` 창의 `🔊 SEOWONY 알림음 들어보기` 로 들어볼 수 있다.
+- **알림 필수 사용자**(`NOTIF_REQUIRED` = 부장님·사장님, 2026-12-18 요청): 알림이 켜져 있지 않으면 앱을 열 때마다(안드로이드 앱 포함) 알림 창을 띄우고,
+  `나중에`·`이 휴대폰 알림 끄기`·닫기 버튼을 숨긴다. 휴대폰 알림 허용은 운영체제상 본인이 직접 눌러야 하므로 서버에서 강제로 켤 수는 없다.
 - 아래쪽 `🔔 알림` 버튼: 켜기·끄기·`시험 알림 보내기`(`POST /api/push/test`, 모두에게 감).
   `/api/health` 의 `알림` 에 웹 푸시 구독 수·앱 연결 수가 나온다.
 - APK 빌드: `android/build-apk.sh` (ANDROID_HOME 에 build-tools 34 · platforms/android-34 필요).
@@ -329,7 +348,7 @@ curl localhost:3000/api/health
 - 캘린더 API(`/api/history*`)는 실시간 SSE 페이로드에 포함되지 않으므로, 화면 쪽은
   보고 있는 날짜만 따로 fetch 합니다(`loadCalDay`, 서버 판이 바뀔 때마다 다시 받음.
   날짜 고르기 창의 '이 날 낙찰 N줄' 은 `loadCalSummary`).
-- 사용자 이름은 `index.html` 의 `USERS`(호열·상혁·상용·부장님·사장님). 예전 A·B·C 로 저장된 폰은
+- 사용자 이름은 `index.html` 의 `USERS`(호열·상혁·부장님·사장님 — 상용은 2026-12-18 요청으로 뺐다). 예전 A·B·C·상용으로 저장된 폰은
   켤 때 이름을 다시 고르게 합니다.
 
 ## auction_poller (실시간 수집기)
