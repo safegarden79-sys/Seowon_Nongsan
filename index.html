@@ -2615,6 +2615,10 @@ window.addEventListener("online",()=>{ flush(); connect(); });
    · 안드로이드 서원농산 앱(APK): 웹뷰는 웹 푸시를 못 받으므로 앱(SeowonApp)이 직접 묻고 띄운다.
      여기서는 그 상태만 보여주고 켜기·시험을 앱에 맡긴다. */
 const NKEY="seowon-notif-asked";
+/* 알림 필수 사용자 (2026-12-18 요청) — 알림이 켜질 때까지 앱을 열 때마다 묻고, '나중에'·'끄기'·닫기를 보이지 않는다.
+   휴대폰 알림 허용은 운영체제가 그 사람이 직접 누르게만 하므로 서버에서 몰래 켤 수는 없다. */
+const NOTIF_REQUIRED=["부장님","사장님"];
+const notifRequired=()=>NOTIF_REQUIRED.includes(me);
 const inApk=()=>!!(window.SeowonApp&&window.SeowonApp.notifyState);
 const webPushOK=()=>"serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window;
 const isIOS=/iPhone|iPad|iPod/.test(navigator.userAgent);
@@ -2664,13 +2668,15 @@ function openNotif(){
     btns=inApk()?`<button class="bigbtn accent" data-n="on">알림 다시 켜기</button>`:"";
   } else if(st==="on"){
     msg="새 낙찰이 들어오면 이 휴대폰에 알림이 옵니다. 앱을 닫아 두어도 옵니다.";
-    btns=`<button class="bigbtn" data-n="test">시험 알림 보내기 (모두에게)</button><button class="bigbtn" data-n="off">이 휴대폰 알림 끄기</button>`;
+    btns=`<button class="bigbtn" data-n="test">시험 알림 보내기 (모두에게)</button>${notifRequired()?"":`<button class="bigbtn" data-n="off">이 휴대폰 알림 끄기</button>`}`;
   } else {
     msg="새 낙찰이 들어올 때마다 이 휴대폰에 알림을 받으시겠어요? 앱을 닫아 두어도 옵니다.";
-    btns=`<button class="bigbtn accent" data-n="on">알림 받기</button><button class="bigbtn" data-n="later">나중에</button>`;
+    if(notifRequired()) msg=`<b>${esc(me)}</b>님은 새 낙찰 알림을 꼭 받으셔야 합니다. 아래 <b>알림 받기</b>를 누르고, 휴대폰이 물으면 <b>허용</b>을 눌러 주세요.`;
+    btns=`<button class="bigbtn accent" data-n="on">알림 받기</button>${notifRequired()?"":`<button class="bigbtn" data-n="later">나중에</button>`}`;
   }
   btns+=`<button class="bigbtn" data-n="sound">🔊 SEOWONY 알림음 들어보기</button>`;
   t.innerHTML=msg; box.innerHTML=btns;
+  document.getElementById("notifclose").style.display=notifRequired()&&st==="off"?"none":"";   // 거절해 둔 폰은 설정에서 바꿔야 하므로 닫기는 남긴다
   document.getElementById("notifsheet").classList.remove("hidden");
 }
 document.getElementById("bellbtn").onclick=openNotif;
@@ -2694,14 +2700,17 @@ window.onNotifyChanged=renderBell;
 /* 처음 한 번 묻는다 (안드로이드 앱은 앱이 직접 묻는다). 이미 허용했으면 구독을 서버에 다시 알려 둔다. */
 function askNotifOnce(){
   renderBell();
-  if(inApk()||!me) return;
+  if(!me) return;
+  /* 알림 필수 사용자: 꺼져 있거나 거절해 두었으면 앱을 열 때마다 묻는다(안드로이드 앱 포함) */
+  if(notifRequired()&&notifState()!=="on"&&notifState()!=="unsupported"){ setTimeout(openNotif,800); if(inApk()) return; }
+  if(inApk()) return;
   const st=notifState();
   if(st==="on"){ subscribePush().catch(()=>{}); return; }
   if(st==="off"&&!localStorage.getItem(NKEY)) setTimeout(openNotif,800);
 }
 
 /* ---------- 이름 고르기 ----------
-   사무실에서 쓰는 다섯 사람. 예전 A·B·C 로 골라 둔 폰은 켤 때 다시 고르게 한다. */
+   사무실에서 쓰는 사람들. 예전 A·B·C 로 골라 둔 폰은 켤 때 다시 고르게 한다. */
 const USERS=["호열","상혁","부장님","사장님"];   // 상용은 2026-12-18 요청으로 뺐다
 function openPick(){
   const box=document.getElementById("pickbtns");
