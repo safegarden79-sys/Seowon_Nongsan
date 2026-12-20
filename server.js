@@ -78,6 +78,8 @@ if (!state.pushSubs) state.pushSubs = {};
 /* 🔐 기기 승인 (2026-12-18) — 새 폰은 관리자(호열) 폰에서 수락해야 앱을 볼 수 있다.
    기기 id 는 폰 쿠키(sdev)에 두고, state.devices[id] = {user, model, ua, code, status: pending|ok|no, at, by, seen}. */
 if (!state.devices) state.devices = {};
+/* 안드로이드 앱(APK) 알림을 켠 사람 — 그 사람에게는 웹 푸시를 또 보내지 않는다(같은 폰에 크롬 알림까지 두 번 뜨던 문제, 2026-12-20) */
+if (!state.appNotify) state.appNotify = {};
 if (!state.devGateSince) state.devGateSince = Date.now();   // 이 기능이 처음 켜진 때 — 이때부터 48시간은 원래 쓰던 폰을 그대로 들인다
 if (!state.fifo)    state.fifo = {};      // 선입선출 준비표 — 경매일 → 품목 → {plan, memo, done, by, at}
 if (!state.prep)    state.prep = {};      // 경매 전 준비 양식 — 경매일 → 줄(품목|규격) → 칸 → 수량 (화면에서는 뺐다)
@@ -112,6 +114,7 @@ function notifyNewLots(rows) {
   for (const res of notifyClients) { try { res.write(line); } catch (e) { notifyClients.delete(res); } }
   const subject = state.publicUrl || "https://seowon-nongsan.local";
   for (const [ep, s] of Object.entries(state.pushSubs)) {
+    if (appNotifyOn(subUser(s))) continue;      // 이 사람은 안드로이드 앱 알림으로 받는다 → 한 낙찰에 한 번만
     webpush.send(s.sub, msg, VAPID, subject).then(r => {
       if (r.gone) { delete state.pushSubs[ep]; persist(); }
       else if (!r.ok) console.error("웹 푸시 실패", r.status, r.error || "", ep.slice(0, 60));
@@ -230,9 +233,15 @@ const clients = new Set();
    자료에는 안 싣는다. 캘린더는 /api/history*, 재고 관리의 출고 기록은 /api/shipped 로
    필요할 때만 따로 받아간다. */
 const payload = () => {
-  const { history, shipped, pushSubs, devices, devGateSince, ...rest } = state;
+  const { history, shipped, pushSubs, devices, devGateSince, appNotify, ...rest } = state;
   return Object.assign({ build: BUILD, now: Date.now(), vision: !!VISION_KEY }, rest);   // 판 번호·서버 시각·글자 인식기 유무를 얹어 보낸다
 };
+/* 웹 푸시 구독의 사람 = 그 구독을 만든 승인 기기의 이름(없으면 구독 때 적은 이름) */
+const subUser = s => (s.dev && state.devices[s.dev] && state.devices[s.dev].user) || s.user || "";
+/* 안드로이드 앱이 '알림 켜짐'을 알려 온 지 36시간 안이면 그 사람은 앱으로 받는 중으로 본다 */
+const APP_NOTIFY_MS = 36 * 3600e3;
+const appNotifyOn = u => { const a = u && state.appNotify[u]; return !!(a && a.on && Date.now() - a.at < APP_NOTIFY_MS); };
+
 /* ---------- 🔐 기기 승인 ---------- */
 const DEV_ADMINS = ["호열"];                     // 이 이름으로 승인된 폰이 다른 폰을 수락·거절한다
 const DEV_LEGACY_MS = 48 * 3600e3;               // 기능이 켜진 뒤 48시간은 '원래 쓰던 폰'(이름이 저장돼 있던 폰)을 바로 들인다
@@ -770,11 +779,26 @@ const server = http.createServer((req, res) => {
   }
   /* 승인된 기기만 자료를 본다. (/api/health·/api/app·/api/push/key·/api/notify·화면 파일은 그대로 열어 둔다 —
      /api/notify 는 안드로이드 앱의 알림 서비스가 쿠키 없이 붙는 곳이라 막으면 알림이 끊긴다) */
-  const GATED = ["/api/state", "/api/stream", "/api/history", "/api/itemstats", "/api/shipped", "/api/ordimg", "/api/push/subscribe", "/api/push/test", "/api/ocr"];
+  const GATED = ["/api/push/app", "/api/state", "/api/stream", "/api/history", "/api/itemstats", "/api/shipped", "/api/ordimg", "/api/push/subscribe", "/api/push/test", "/api/ocr"];
   if (GATED.some(g => u.pathname === g || u.pathname.startsWith(g + "/")) || u.pathname.startsWith("/ordimg/")) {
     const d = devOf(req);
     if (!devOK(d)) return denyJSON(res, d);
     req.dev = d;
+  }
+
+  /* 안드로이드 앱 화면이 알림 켜짐/꺼짐을 알린다 (앱을 열 때·10분마다) */
+  if (u.pathname === "/api/push/app" && req.method === "POST") {
+    let body = "";
+    req.on("data", c => { body += c; if (body.length > 1e3) req.destroy(); });
+    req.on("end", () => {
+      let j = {}; try { j = JSON.parse(body || "{}"); } catch (e) {}
+      const who = req.dev.user, prev = state.appNotify[who];
+      state.appNotify[who] = { on: !!j.on, at: Date.now(), dev: req.dev.id };
+      if (!prev || prev.on !== !!j.on) persist();
+      res.writeHead(200, { "Content-Type": TYPES[".json"] });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    return;
   }
 
   if (u.pathname === "/api/state") {
