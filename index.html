@@ -2770,10 +2770,19 @@ function showDevWait(){
   document.getElementById("devwait").classList.remove("hidden");
   if(!devPoll) devPoll=setInterval(devCheck,4000);
 }
+/* 안드로이드 앱: 알림 켜짐/꺼짐을 서버에 알린다 → 서버는 이 사람에게 웹 푸시(크롬 알림)를 따로 보내지 않는다(중복 방지) */
+let appNotifyTimer=null;
+function reportAppNotify(){
+  if(!inApk()||!(dev&&dev.status==="ok")) return;
+  fetch(serverUrl+"/api/push/app",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({on:notifState()==="on"})}).catch(()=>{});
+}
 function devReady(){
   document.getElementById("devwait").classList.add("hidden");
   if(devPoll){ clearInterval(devPoll); devPoll=null; }
   if(!started){ started=true; connect(); askNotifOnce(); }
+  reportAppNotify(); if(inApk()&&!appNotifyTimer){ appNotifyTimer=setInterval(reportAppNotify,10*60e3);
+    document.addEventListener("visibilitychange",()=>{ if(!document.hidden) reportAppNotify(); }); }
   renderFeed(); if(dev&&dev.admin) refreshDevPending();
 }
 /* 이 기기가 승인됐는지 확인하고, 아직 요청 전이면 요청한다 */
