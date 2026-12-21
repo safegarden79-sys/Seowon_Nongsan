@@ -1535,13 +1535,15 @@ const INV_CATS=["고추","파프리카·피망","버섯","기타"];
 const noNum=l=>{const n=parseInt(String(l.no||"").replace(/\D/g,""),10); return isNaN(n)?Infinity:n;};
 const byLotNo=(a,b)=>(noNum(a)-noNum(b))||String(a.no||"").localeCompare(String(b.no||""))||String(a.mkt||"").localeCompare(String(b.mkt||""),"ko")||(a.price-b.price);
 /* byNo=true: 낙찰 내역 표 — 품목 안 낙찰번호 오름차순. 아니면(재고 관리·출고 기록·엑셀) 단가 오름차순 */
+/* 재고: 최신 낙찰(경매일 늦은 것)이 위, 아래로 갈수록 오래된 낙찰. 같은 날은 경매 번호 늦은 것이 위 */
+const byNewest=(a,b)=>String(b.date||"").localeCompare(String(a.date||""))||(noNum(b)-noNum(a))||String(b.no||"").localeCompare(String(a.no||""))||(a.price-b.price);
 function invGroups(rows,byNo){
   const by={};
   rows.forEach(l=>{ const k=normItem(l.item); (by[k]=by[k]||[]).push(l); });
   return Object.keys(by)
     .sort((a,b)=>(INV_CATS.indexOf(catOf(a))-INV_CATS.indexOf(catOf(b)))||a.localeCompare(b,"ko"))
     .map(k=>({ title:k,
-      rows:by[k].slice().sort(byNo?byLotNo:(a,b)=>(a.price-b.price)||(lotAmt(a)-lotAmt(b))||(a.who||"").localeCompare(b.who||"","ko")),
+      rows:by[k].slice().sort(byNo==="new"?byNewest:byNo?byLotNo:(a,b)=>(a.price-b.price)||(lotAmt(a)-lotAmt(b))||(a.who||"").localeCompare(b.who||"","ko")),
       /* 재경매로 분류한 줄은 실제로 산 게 아니므로 수량·금액 합에서 뺀다 */
       qty:by[k].filter(l=>!isReauc(l)&&!l._carry).reduce((a,l)=>a+(Number(l.qty)||0),0),
       left:by[k].filter(l=>!isReauc(l)&&!l._carry).reduce((a,l)=>a+(Number(l.left)||0),0),
@@ -1621,7 +1623,7 @@ function renderInv(){
   }
 
   const rows=inv.filter(invMatch);
-  const groups=invGroups(rows);
+  const groups=invGroups(rows,"new");
   const invBuy=inv.filter(l=>!isReauc(l));     // 재경매 줄은 산 게 아니므로 합계에서 뺀다
   const total=invBuy.reduce((a,l)=>a+lotAmt(l),0);
   const leftAmt=invBuy.reduce((a,l)=>a+(Number(l.price)||0)*(Number(l.left)||0),0);
@@ -1642,7 +1644,7 @@ function renderInv(){
     ${groups.length?groups.map(g=>`<div class="invgrp">
       <div class="invgh"><b>${esc(g.title)}</b><span class="tnum">${g.rows.length}줄 · 잔여 ${g.left}/${g.qty} · 소요 ${won(g.amt)}원</span></div>
       <div class="xwrap"><table class="xl inv"><thead><tr>
-        <th class="ck" title="체크하면 고정 — 풀기 전엔 수정·출고·삭제 안 됨">🔒</th><th class="xw">생산자</th><th>규격</th><th>수량</th><th>단가 ▲<br>소요금액</th><th>잔여 수량</th><th>출고</th><th class="wth">대기</th>
+        <th class="ck" title="체크하면 고정 — 풀기 전엔 수정·출고·삭제 안 됨">🔒</th><th class="xw">생산자<br>낙찰일 ▼</th><th>규격</th><th>수량</th><th>단가<br>소요금액</th><th>잔여 수량</th><th>출고</th><th class="wth">대기</th>
       </tr></thead><tbody>${g.rows.map(l=>`<tr data-id="${esc(l.id)}" class="${[l.left>0?"":"zero",mkCls(l),isReauc(l)?"reauc":"",l.lock?"locked":""].join(" ")}">
         <td class="ck"><button class="ckb" data-iact="lock" aria-label="${l.lock?"고정 풀기":"고정"}" title="${l.lock?esc((l.lock.by||"")+" 고정 · 탭하면 풀기"):"탭하면 고정"}"><i>✓</i></button></td>
         <td class="xw">${esc(l.who||"-")}<span class="sm">${esc(mktShort(l.mkt))} · ${esc(mmdd(l.date))}</span></td>
@@ -1797,7 +1799,7 @@ function invCSV(prep){
     ?["품목","생산자","시장","경매일","번호","단위","등급","수량","단가","소요금액","출고일","출고자"]
     :["품목","생산자","시장","경매일","번호","단위","등급","수량","단가","소요금액","잔여수량"];
   const lines=[head];
-  invGroups(rows).forEach(g=>g.rows.forEach(l=>{
+  invGroups(rows,shippedView?false:"new").forEach(g=>g.rows.forEach(l=>{
     const base=[g.title,l.who,l.mkt,l.date,l.no,l.unit,l.grade,l.qty,l.price,lotAmt(l)];
     lines.push(shippedView?base.concat([shipDay(l),l.shippedBy||""]):base.concat([l.left]));
   }));
