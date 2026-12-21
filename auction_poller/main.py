@@ -32,7 +32,29 @@ def load_config():
         return json.load(f)
 
 
+def disable_quickedit():
+    """콘솔 창의 '선택'(빠른 편집) 모드를 끈다.
+    이 모드가 켜진 창을 마우스로 누르면 창이 '선택' 상태로 멈추고, 그동안 화면에 글을 쓰려는
+    스레드(예: 서울청과)가 통째로 멈춘다(2026-12-21 서울청과가 15시부터 7시간 넘게 멈춘 원인).
+    윈도우가 아니거나 콘솔이 없으면 아무것도 하지 않는다."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        h = k32.GetStdHandle(-10)          # STD_INPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if not k32.GetConsoleMode(h, ctypes.byref(mode)):
+            return
+        ENABLE_QUICK_EDIT_MODE = 0x0040
+        ENABLE_EXTENDED_FLAGS = 0x0080
+        k32.SetConsoleMode(h, (mode.value & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS)
+    except Exception:
+        pass
+
+
 def main():
+    disable_quickedit()
     cfg = load_config()
     print(f"서버: {cfg['server_url']}  /  보내는 이름: {cfg['user']}")
     print("서울청과·동화청과 감시를 시작합니다. 끄려면 이 창에서 Ctrl+C.")
