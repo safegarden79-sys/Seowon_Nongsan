@@ -92,6 +92,17 @@ input::placeholder,textarea::placeholder{color:var(--dim)}
 .smic.on{background:var(--hot);animation:micpulse 1.1s ease-in-out infinite}
 @keyframes micpulse{50%{opacity:.55}}
 .acmsg{padding:11px 12px;font-size:13px;line-height:1.45;color:var(--muted)}
+/* 재고 관리 › 낙찰 기록 — 체크한 줄을 재고로 복귀 */
+.recgh{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;padding:10px 12px;border:0;background:var(--surface2);color:var(--text);text-align:left;font-size:14.5px}
+.recgh span{font-size:12px;color:var(--muted);white-space:nowrap}
+table.xl.rec td{padding:5px 3px}
+table.xl.rec td.ck{width:34px}
+table.xl.rec tr.sel td{background:#FFF4D6}
+table.xl.rec tr.sel .ckb i{color:#fff;background:var(--ok);border-color:var(--ok)}
+table.xl.rec input[data-rl]{width:44px;height:30px;padding:0;text-align:center;font-size:15px;font-weight:700;border-radius:7px}
+.recbar{position:sticky;bottom:calc(var(--fh,58px) + 8px);z-index:4;display:flex;gap:8px;margin-top:10px;padding:8px;border-radius:12px;background:var(--bg);border:1px solid var(--line);box-shadow:0 4px 18px rgba(0,0,0,.18)}
+.recbar button{min-height:44px;border-radius:9px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-weight:700;font-size:14px;padding:0 14px}
+.recbar .go{flex:1;background:var(--ok);border-color:var(--ok);color:#fff;font-size:15px}
 /* 검색 자동완성 — 재고 안에서 일치하는 생산자 후보 */
 .acbox{position:absolute;left:0;right:0;top:calc(100% + 4px);background:var(--bg);border:1px solid var(--line);border-radius:12px;
   box-shadow:0 8px 24px rgba(0,0,0,.16);overflow-y:auto;overscroll-behavior:contain;z-index:5}
@@ -1613,6 +1624,43 @@ function invMatch(l){
   if(acPick&&acPick===query) return String(l.who||"").trim()===acPick;
   return [l.item,normItem(l.item),l.who,l.no,l.grade,l.mkt].filter(Boolean).join(" ").toLowerCase().includes(kw);
 }
+/* 낙찰 기록(최근 40일) — 재고에서 빠진 줄을 체크해 재고로 되돌린다. 크기가 있어 /api/records 로 따로 받는다 */
+let recRows=null, recAll=false; const recSel=new Map(), recOpen=new Set();   // recSel: id → 복귀할 잔여 수량
+async function loadRecords(){
+  if(!serverUrl){ recRows=[]; return; }
+  try{ const r=await fetch(serverUrl+"/api/records"); if(!r.ok) throw 0; recRows=((await r.json())||{}).rows||[]; }
+  catch(e){ recRows=recRows||[]; invStat("낙찰 기록을 불러오지 못했습니다. 연결을 확인해 주세요."); }
+}
+const recDef=l=>l.lastLeft>0?l.lastLeft:Number(l.qty)||0;                  // 빠질 때 남아 있던 수량, 모르면 낙찰 수량
+function recStat(l){
+  const it=(state.inv||{})[l.id];
+  if(it) return {on:true,t:it.wait?"대기 중":"재고에 있음",d:`잔여 ${it.left}`};
+  if(l.delAt) return {t:"삭제됨",d:`${mmdd(shipDay({shippedAt:l.delAt}))} ${l.delBy||""}`};
+  if(l.shippedAt) return {t:"출고됨",d:`${mmdd(shipDay(l))} ${l.shippedBy||""}`};
+  return {t:"재고에서 빠짐",d:l.lastLeft>0?`잔여 ${l.lastLeft}`:""};
+}
+function recHTML(){
+  if(recRows===null) return `<div class="caldempty">불러오는 중…</div>`;
+  for(const id of [...recSel.keys()]) if((state.inv||{})[id]) recSel.delete(id);     // 그 사이 재고로 돌아온 줄
+  const by={};
+  recRows.filter(invMatch).filter(l=>recAll||!recStat(l).on).forEach(l=>(by[normItem(l.item)]=by[normItem(l.item)]||[]).push(l));
+  const names=Object.keys(by).sort((a,b)=>a.localeCompare(b,"ko")), 찾는중=!!query.trim();
+  return `<p class="hint">최근 40일 낙찰 기록입니다. 품목을 펼쳐 줄을 체크하고 <b>재고로 복귀</b>를 누르세요. 복귀한 줄은 전량 출고할 때까지 재고에 남습니다.</p>
+    ${names.length?names.map(n=>{
+      const rows=by[n].sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(a.who).localeCompare(String(b.who),"ko")), open=찾는중||recOpen.has(n), k=rows.filter(l=>recSel.has(l.id)).length;
+      return `<div class="invgrp"><button class="recgh" data-iact="recopen" data-item="${esc(n)}" aria-expanded="${open}"><b>${esc(n)}</b><span>${k?`<b style="color:var(--ok)">${k}줄 선택</b> · `:""}${rows.length}줄 ${open?"▾":"▸"}</span></button>
+      ${open?`<div class="xwrap"><table class="xl rec"><thead><tr><th class="ck"></th><th class="xw">생산자<br>낙찰일 ▼</th><th>규격</th><th>수량</th><th>단가</th><th>상태</th><th>복귀<br>수량</th></tr></thead><tbody>${rows.map(l=>{
+        const s=recStat(l), sel=recSel.has(l.id);
+        return `<tr data-id="${esc(l.id)}" class="${mkCls(l)}${sel?" sel":""}">
+          <td class="ck">${s.on?"":`<button class="ckb" data-iact="recsel" role="checkbox" aria-checked="${sel}" aria-label="재고로 복귀할 줄 고르기"><i>✓</i></button>`}</td>
+          <td class="xw">${esc(l.who||"-")}<span class="sm">${esc(mktShort(l.mkt))} · ${esc(mmdd(l.date))}</span></td>
+          <td class="c">${esc(unitTxt(l.unit))}<span class="sm">${esc(l.grade||"")}</span></td>
+          <td class="r">${esc(l.qty)}</td><td class="r"><b class="price">${won(l.price)}</b></td>
+          <td class="c">${s.t}<span class="sm">${esc(s.d)}</span></td>
+          <td class="c">${sel?`<input type="number" inputmode="numeric" min="0" max="${esc(l.qty)}" data-rl value="${esc(recSel.get(l.id))}" aria-label="복귀할 잔여 수량">`:""}</td></tr>`;}).join("")}</tbody></table></div>`:""}</div>`;}).join("")
+      :`<div class="caldempty">${찾는중?"검색에 맞는 낙찰 기록이 없습니다.":recAll?"낙찰 기록이 없습니다.":"재고에서 빠진 줄이 없습니다."}</div>`}
+    ${recSel.size?`<div class="recbar"><button data-iact="recclear">선택 해제</button><button class="go" data-iact="recgo">${recSel.size}줄 재고로 복귀</button></div>`:""}`;
+}
 async function loadShipped(){
   if(!serverUrl){ shippedRows=[]; return; }
   try{ const r=await fetch(serverUrl+"/api/shipped"); const j=await r.json(); shippedRows=(j&&j.rows)||[]; }
@@ -1655,12 +1703,21 @@ function renderInv(){
   chips.innerHTML=`
     <button class="chip ${invMode==="stock"?"on":""}" data-im="stock">재고 ${inv.length}</button>
     <button class="chip ${invMode==="shipped"?"on":""}" data-im="shipped">출고 기록${shippedRows?" "+shipped.length:""}</button>
+    <button class="chip ${invMode==="rec"?"on":""}" data-im="rec">낙찰 기록</button>
+    ${invMode==="rec"?`<span class="div"></span>
+    <button class="chip mode ${recAll?"":"on"}" data-ra="0">재고에 없는 줄</button>
+    <button class="chip mode ${recAll?"on":""}" data-ra="1">전체</button>`:""}
     ${invMode==="shipped"?`<span class="div"></span>
     <button class="chip mode ${invPeriod==="month"?"on":""}" data-ip="month">이번 달</button>
     <button class="chip mode ${invPeriod==="prev"?"on":""}" data-ip="prev">지난 달</button>
     <button class="chip mode ${invPeriod==="all"?"on":""}" data-ip="all">전체</button>`:""}`;
   const box=document.getElementById("invbody");
 
+  if(invMode==="rec"){
+    const a=document.activeElement;
+    if(a&&a.dataset&&"rl" in a.dataset&&box.contains(a)) return;            // 복귀 수량을 적는 중에는 다시 그리지 않는다
+    box.innerHTML=recHTML(); return;
+  }
   if(invMode==="shipped"){
     if(shippedRows===null){ box.innerHTML=`<div class="caldempty">불러오는 중…</div>`; return; }
     const rows=shipped.filter(inPeriod).filter(invMatch);
@@ -1713,7 +1770,7 @@ function renderInv(){
         <th class="ck" title="체크하면 고정 — 풀기 전엔 수정·출고·삭제 안 됨">🔒</th><th class="xw">생산자<br>낙찰일 ▼</th><th>규격</th><th>수량</th><th>단가<br>소요금액</th><th>잔여 수량</th><th>출고</th><th class="wth">대기</th>
       </tr></thead><tbody>${g.rows.map(l=>`<tr data-id="${esc(l.id)}" class="${[l.left>0?"":"zero",mkCls(l),isReauc(l)?"reauc":"",l.lock?"locked":""].join(" ")}">
         <td class="ck"><button class="ckb" data-iact="lock" aria-label="${l.lock?"고정 풀기":"고정"}" title="${l.lock?esc((l.lock.by||"")+" 고정 · 탭하면 풀기"):"탭하면 고정"}"><i>✓</i></button></td>
-        <td class="xw">${esc(l.who||"-")}<span class="sm">${esc(mktShort(l.mkt))} · ${esc(mmdd(l.date))}</span></td>
+        <td class="xw">${esc(l.who||"-")}<span class="sm">${esc(mktShort(l.mkt))} · ${esc(mmdd(l.date))}${l.kept?" 복귀":""}</span></td>
         <td class="c">${esc(unitTxt(l.unit))}<span class="sm">${esc(l.grade||"")}</span></td>
         <td class="r">${l.qty}</td><td class="r"><b class="price">${won(l.price)}</b><span class="sm">${won(lotAmt(l))}</span></td>
         <td><div class="left"><button data-iact="dec" aria-label="하나 빼기"${l.lock?" disabled":""}>−</button>
@@ -1889,6 +1946,23 @@ function onInvClick(e){
   }
   const b=e.target.closest("[data-iact]"); if(!b)return;
   const act=b.dataset.iact;
+  if(act==="recopen"){ const n=b.dataset.item; if(!recOpen.delete(n)) recOpen.add(n); return render(); }
+  if(act==="recclear"){ recSel.clear(); return render(); }
+  if(act==="recsel"){
+    const id=b.closest("tr[data-id]").dataset.id, l=(recRows||[]).find(x=>x.id===id); if(!l)return;
+    if(!recSel.delete(id)) recSel.set(id,recDef(l));
+    return render();
+  }
+  if(act==="recgo"){
+    const pick=[...recSel].map(([id,left])=>({l:(recRows||[]).find(x=>x.id===id),left})).filter(x=>x.l);
+    const bad=pick.find(x=>!Number.isInteger(x.left)||x.left<0||x.left>Number(x.l.qty));
+    if(bad){ alert(`'${normItem(bad.l.item)} · ${bad.l.who||""}' 복귀 수량을 0부터 ${bad.l.qty} 사이로 적어 주세요.`); return; }
+    if(!pick.length||!confirm(`${pick.length}줄을 재고로 복귀합니다.\n\n`+pick.slice(0,8).map(x=>`· ${normItem(x.l.item)} ${x.l.who||""} ${x.l.grade||""} — 잔여 ${x.left}/${x.l.qty}`).join("\n")+(pick.length>8?`\n· 외 ${pick.length-8}줄`:""))) return;
+    recSel.clear();
+    pushOp({t:"invrestore",items:pick.map(x=>({id:x.l.id,left:x.left}))});
+    invStat(`${pick.length}줄을 재고로 복귀했습니다. '재고' 칸에서 확인하세요.`);
+    return;
+  }
   if(act==="csv") return invCSV(!!b.closest("#prepview"));
   if(act==="ordopen") return openOrder();
   if(act==="ffdone"){
@@ -2025,11 +2099,14 @@ function onChip(e){
   if(b.dataset.g)groupMode=b.dataset.g;
   if(b.dataset.mk)lotMkt=b.dataset.mk;
   if(b.dataset.ip)invPeriod=b.dataset.ip;
-  if(b.dataset.im){ invMode=b.dataset.im; if(invMode==="shipped") loadShipped().then(()=>render()); }
+  if(b.dataset.im){ invMode=b.dataset.im; if(invMode==="shipped") loadShipped().then(()=>render()); if(invMode==="rec"){ invStat(""); loadRecords().then(()=>render()); } }
+  if(b.dataset.ra) recAll=b.dataset.ra==="1";
   render();}
 document.getElementById("lotchips").addEventListener("click",onChip);
 document.getElementById("mktchips").addEventListener("click",onChip);
 document.getElementById("invchips").addEventListener("click",onChip);
+document.getElementById("invbody").addEventListener("input",e=>{ if("rl" in e.target.dataset) recSel.set(e.target.closest("tr[data-id]").dataset.id,e.target.value===""?NaN:Number(e.target.value)); });
+document.getElementById("invbody").addEventListener("focusout",e=>{ if(e.target.dataset&&"rl" in e.target.dataset) setTimeout(()=>{ if(!(document.activeElement.dataset&&"rl" in document.activeElement.dataset)) render(); },300); });
 
 
 /* 낙찰 줄을 세 번 연속(0.9초 안) 탭하면 재경매 ↔ 일반 낙찰을 바꾼다. 체크·주석·대기 버튼을
@@ -2393,6 +2470,7 @@ function applyServer(sv){
   pending.forEach(o=>localEcho(o));      // 아직 서버에 못 보낸 내 조작은 화면에 유지
   /* 다른 사람이 전량 출고·되돌리기를 했을 수 있으니 출고 기록을 보고 있으면 다시 받는다 */
   if(invMode==="shipped") loadShipped().then(()=>render());
+  if(invMode==="rec") loadRecords().then(()=>render());
   save(); render();
   state.workday=sv.workday||state.workday;
   checkBuild(sv.build);
