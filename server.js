@@ -309,10 +309,16 @@ function lagStats() {
   return { n: a.length, 최근: lagLog[lagLog.length - 1].lag, 중간: a[Math.floor(a.length / 2)], 최대: a[a.length - 1],
     초과3초: a.filter(x => x > 3000).length };
 }
-function bump(by, text) {
+/* 작업 기록 한 줄 = {at, by(행동한 사람), text(한 일), lots?(대상 낙찰 줄의 품목·등급·단량·수량·생산자), more?(다 못 적은 줄 수)} */
+const LOG_LOTS = 30;
+const logLot = l => { const o = {}; for (const k of ["item", "grade", "unit", "qty", "who", "mkt"]) if (l[k] != null && l[k] !== "") o[k] = l[k]; return o; };
+function bump(by, text, lots) {
   state.version++;
   if (text) {
-    state.log.unshift({ at: Date.now(), by, text });
+    const e = { at: Date.now(), by, text };
+    const ls = (Array.isArray(lots) ? lots : [lots]).filter(Boolean);
+    if (ls.length) { e.lots = ls.slice(0, LOG_LOTS).map(logLot); if (ls.length > LOG_LOTS) e.more = ls.length - LOG_LOTS; }
+    state.log.unshift(e);
     state.log = state.log.slice(0, 60);
   }
   persist();
@@ -320,10 +326,11 @@ function bump(by, text) {
 }
 
 /* 기록에 남길 줄 이름. 오늘 목록에 없으면 그 날짜 기록에서 찾는다. */
-const lotName0 = l => [l.item, l.who].filter(Boolean).join(" · ") || "낙찰 줄";
-function lotName(id) {
-  const l = state.lots[id] || (state.history[String(id).split("|")[2]] || {})[id];
-  return (l && [l.item, l.who].filter(Boolean).join(" · ")) || "낙찰 줄";
+/* id 로 낙찰 줄을 찾는다: 오늘 목록 → 재고 → 출고 기록 → 날짜별 기록. 없으면 id 안의 수량이라도 */
+function lotOf(id) {
+  const p = String(id).split("|");
+  return state.lots[id] || state.inv[id] || state.shipped[id] || (state.history[p[2]] || {})[id]
+    || { item: "낙찰 줄", qty: Number(p[4]) || undefined };
 }
 const 시장0 = rows => { const m = {}; (rows || []).forEach(r => { if (r && r.mkt) m[r.mkt] = 1; }); return m; };
 
@@ -368,7 +375,7 @@ function applyOp(user, op, meta = {}) {
           if (!op.rows.length) return;
         }
       }
-      let added = 0, updated = 0; const fresh = [];
+      let added = 0, updated = 0; const fresh = [], changed = [];
       (op.rows || []).forEach(r => {
         if (!r.id) return;
         const old = state.lots[r.id];
@@ -377,6 +384,7 @@ function applyOp(user, op, meta = {}) {
           addedAt: old ? old.addedAt : now,
           updatedBy: by, updatedAt: now
         });
+        if (old && ["item", "grade", "unit", "qty", "who"].some(k => k in r && String(old[k] ?? "") !== String(r[k] ?? ""))) changed.push(r);
         if (old) updated++; else { added++; fresh.push(r); }
         if (state.got[r.id] && state.got[r.id].n > r.qty) state.got[r.id].n = r.qty;
       });
@@ -394,7 +402,10 @@ function applyOp(user, op, meta = {}) {
       (op.rows || []).forEach(r => { if (r && r.mkt) 시장[r.mkt] = (시장[r.mkt] || 0) + 1; });
       const 내역 = Object.keys(시장).map(m => `${m} ${시장[m]}`).join(" · ");
       if (!op.quiet) notifyNewLots(fresh);            // 새로 생긴 줄만 알림 (같은 줄 갱신은 알리지 않는다). quiet = 되살리기용, 알림 없음
-      bump(by, `낙찰 ${added}줄 추가${updated ? `, ${updated}줄 갱신` : ""}${내역 ? ` (${내역})` : ""}`);
+      /* 줄마다 한 줄씩 보인다(화면이 '서울 낙찰'처럼 시장을 붙인다). 새 줄도 바뀐 줄도 없으면 줄 수만 */
+      if (fresh.length) bump(by, "낙찰", fresh);
+      if (changed.length) bump(by, "낙찰 갱신", changed);
+      if (!fresh.length && !changed.length) bump(by, `낙찰 ${updated}줄 다시 받음${내역 ? ` (${내역})` : ""}`);
       return;
     }
     case "poll": {                                   // 수집기 신호 — 시장별 로그인 세션 상태 (몇 초마다 온다)
@@ -443,7 +454,7 @@ function applyOp(user, op, meta = {}) {
       const it = state.inv[op.id];
       if (!it) return;
       if (op.on) it.lock = { by, at: now }; else delete it.lock;
-      bump(by, `${[it.item, it.who].filter(Boolean).join(" · ")} ${op.on ? "고정" : "고정 풀기"}`);
+      bump(by, `재고 ${op.on ? "고정" : "고정 풀기"}`, it);
       return;
     }
     case "invleft": {                                // 재고 관리 — 잔여 수량 고치기
@@ -451,7 +462,7 @@ function applyOp(user, op, meta = {}) {
       if (!it || it.lock) return;                    // 고정(체크)한 줄은 고치지 않는다
       it.left = Math.max(0, Math.min(Number(it.qty) || 0, Math.round(Number(op.left) || 0)));
       it.leftBy = by; it.leftAt = now;
-      bump(by, `${[it.item, it.who].filter(Boolean).join(" · ")} 잔여 ${it.left}/${it.qty}`);
+      bump(by, `재고 잔여 ${it.left}/${it.qty}`, it);
       return;
     }
     case "ship": {                                   // 전량 출고 — 목록에서 빼서 출고 기록으로 옮긴다
@@ -460,7 +471,7 @@ function applyOp(user, op, meta = {}) {
       delete state.inv[op.id];
       state.shipped[op.id] = Object.assign({}, it, { left: 0, shippedAt: now, shippedBy: by });
       pruneShipped();
-      bump(by, `${[it.item, it.who].filter(Boolean).join(" · ")} 전량 출고`);
+      bump(by, `전량 출고`, it);
       return;
     }
     case "unship": {                                 // 전량 출고를 잘못 눌렀을 때 되돌린다
@@ -469,7 +480,7 @@ function applyOp(user, op, meta = {}) {
       delete state.shipped[op.id];
       const { shippedAt, shippedBy, ...rest } = it;
       state.inv[op.id] = Object.assign(rest, { left: Number(it.qty) || 0 });
-      bump(by, `${[it.item, it.who].filter(Boolean).join(" · ")} 출고 되돌림`);
+      bump(by, `출고 되돌림`, it);
       return;
     }
     case "ordtext": {                                // 챙길 품목 — 거래처 주문 글 (붙여 넣은 그대로)
@@ -542,7 +553,7 @@ function applyOp(user, op, meta = {}) {
       if (!op.id) return;
       if (op.on) state.pickup[op.id] = { by, at: now };
       else delete state.pickup[op.id];
-      bump(by, `${lotName(op.id)} 대기${op.on ? "" : " 해제"}`);
+      bump(by, `대기${op.on ? " 표시" : " 해제"}`, lotOf(op.id));
       return;
     }
     case "need": {                                   // 품목별 거래처 필요분 (낙찰 표 품목 제목 줄 밑 칸)
@@ -553,7 +564,7 @@ function applyOp(user, op, meta = {}) {
       const n = parseInt(op.value, 10);
       if (n > 0) it[key] = Math.min(n, 99999); else delete it[key];
       if (!Object.keys(it).length) delete day[item];
-      bump(by, `필요분 · ${item} ${ORD_WHO[key.split("|")[0]] || ""} ${key.split("|")[1]} ${n > 0 ? n : "지움"}`);
+      bump(by, `${ORD_WHO[key.split("|")[0]] || ""} 필요분 ${n > 0 ? n : "지움"}`, { item, grade: key.split("|")[1] });
       return;
     }
     case "round1": {                                 // 1차 반입완료 — 그때 다 챙긴 줄을 따로 묶어 접고, 남은 줄만 위에 보이게 한다
@@ -579,14 +590,14 @@ function applyOp(user, op, meta = {}) {
       n = Math.min(n, Math.max(0, qty - (Number(cur[k === "s" ? "o" : "s"]) || 0)));
       if (n > 0) cur[k] = n; else delete cur[k];
       if (Object.keys(cur).length) state.split[id] = cur; else delete state.split[id];
-      bump(by, `${lotName(id)} ${k === "s" ? "가게출" : "타출"} ${n || "지움"} · 잔여 ${qty - (cur.s || 0) - (cur.o || 0)}`);
+      bump(by, `${k === "s" ? "가게출" : "타출"} ${n || "지움"} · 잔여 ${qty - (cur.s || 0) - (cur.o || 0)}`, lotOf(id));
       return;
     }
     case "reauc": {                                  // 재경매로 분류 / 일반 낙찰로 되돌리기 (줄을 세 번 연속 탭)
       if (!op.id) return;
       if (op.on) state.reauc[op.id] = { by, at: now };
       else delete state.reauc[op.id];
-      bump(by, `${lotName(op.id)} ${op.on ? "재경매로 분류" : "일반 낙찰로 되돌림"}`);
+      bump(by, op.on ? "재경매" : "재경매 해제", lotOf(op.id));
       return;
     }
     case "got": {                                    // 박스 몇 개 챙겼는지
@@ -594,10 +605,8 @@ function applyOp(user, op, meta = {}) {
       if (!lot) return;
       const n = Math.max(0, Math.min(lot.qty || 0, Number(op.n) || 0));
       state.got[op.id] = { n, by, at: now };
-      /* 같은 품목이라도 생산자와 단위가 다르면 다른 줄이다. 셋을 함께 적어야
-         기록만 보고도 어느 줄을 고쳤는지 알 수 있다. */
-      const 이름 = [lot.item || "품목", lot.who, lot.unit && `${lot.unit}`].filter(Boolean).join(" · ");
-      bump(by, `${이름} · ${n}/${lot.qty}`);
+      /* 품목·등급·단량·수량·생산자는 bump 가 lots 로 함께 남긴다 — 같은 품목이라도 어느 줄인지 알 수 있게 */
+      bump(by, n > 0 ? `챙김 ${n}/${lot.qty}` : "챙김 취소", lot);
       return;
     }
     case "car": {                                    // 상차 체크
@@ -616,7 +625,7 @@ function applyOp(user, op, meta = {}) {
       const lot = state.lots[op.id];
       if (op.text) state.lotnotes[op.id] = { text: String(op.text).slice(0, 200), by, at: now };
       else delete state.lotnotes[op.id];
-      bump(by, `${lot ? lot.item : "품목"} 주석`);
+      bump(by, op.text ? `주석: ${String(op.text).slice(0, 60)}` : "주석 지움", lotOf(op.id));
       return;
     }
     case "transfer": {                               // 지난 날짜에서 넘어온 대기 줄을 낙찰 내역에서 빼 재고 관리로 넘긴다(이관)
@@ -633,7 +642,7 @@ function applyOp(user, op, meta = {}) {
         done.push(l);
       }
       if (!done.length) return;
-      bump(by, done.length === 1 ? `${lotName0(done[0])} 이관 (낙찰 내역 → 재고 관리)` : `넘어온 대기 ${done.length}줄 이관 (낙찰 내역 → 재고 관리)`);
+      bump(by, "재고로 이관", done);
       return;
     }
     case "invwait": {                                // 재고 줄을 대기로 이관 (재고 관리 → 낙찰 내역 '어제 넘어온 줄', 대기 ★ 켬)
@@ -647,7 +656,7 @@ function applyOp(user, op, meta = {}) {
       }
       state.pickup[it.id] = { by, at: now };
       state.inv[it.id] = Object.assign({}, it, { wait: { by, at: now } });   // 잔여 수량은 그대로 두고 재고 화면에서만 가린다
-      bump(by, `${lotName0(it)} 대기로 이관 (${String(it.mkt || "").slice(0, 2)} · 재고 관리 → 낙찰 내역)`);
+      bump(by, "대기로 이관", it);
       return;
     }
     case "dellot": {                                 // 잘못 들어간 낙찰 줄 하나만 지운다 (오늘 목록 + 그 날짜 기록 모두에서)
@@ -659,7 +668,7 @@ function applyOp(user, op, meta = {}) {
       if (lot.date && state.history[lot.date]) delete state.history[lot.date][op.id];
       delete state.pickup[op.id]; delete state.reauc[op.id]; delete state.split[op.id];
       delete state.inv[op.id];                        // 잘못 들어간 줄이니 재고 관리 목록에서도 뺀다
-      bump(by, `${[lot.item, lot.who].filter(Boolean).join(" · ") || "낙찰"} 줄 삭제`);
+      bump(by, "낙찰 줄 삭제", lot);
       return;
     }
     case "clearlots": {                              // 낙찰 내역만 전부 삭제 (상차 체크는 유지, 캘린더 기록은 남는다)

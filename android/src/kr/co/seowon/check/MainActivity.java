@@ -35,7 +35,10 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import org.json.JSONArray;
 import org.json.JSONObject;
+import android.speech.RecognizerIntent;
+import java.util.ArrayList;
 
 /**
  * SEOWONY (서원농산 작업 체크) — 사무실 서버에 붙는 껍데기 앱.
@@ -49,6 +52,7 @@ public class MainActivity extends Activity {
     ValueCallback<Uri[]> filePicker;
     static final int PICK_FILE = 1001;
     static final int REQ_NOTIFY = 1002;
+    static final int REQ_VOICE = 1003;
     static final String PREF_ASKED = "notify_asked";
 
     @Override
@@ -276,6 +280,22 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(req, perms, res);
     }
 
+    /* ==================== 음성 검색 ====================
+       웹뷰는 음성 인식이 없어 휴대폰의 음성 입력 창(구글 등)을 띄우고 들은 말들을 웹 화면에 돌려준다.
+       녹음은 그 음성 입력 앱이 하므로 이 앱에는 마이크 권한이 필요 없다. */
+    void voiceSearch() {
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, "생산자 이름을 말해 주세요");
+        try { startActivityForResult(i, REQ_VOICE); } catch (Exception e) { voiceToWeb(null, "none"); }   // 음성 입력 앱이 없는 휴대폰
+    }
+    void voiceToWeb(ArrayList<String> said, String err) {
+        String arr = said == null ? "[]" : new JSONArray(said).toString();
+        web.evaluateJavascript("window.onVoiceResult&&window.onVoiceResult(" + arr + "," + JSONObject.quote(err) + ")", null);
+    }
+
     /** 웹 화면(index.html)에서 부르는 창구 — window.SeowonApp.notifyState() 등 */
     public static class Bridge {
         private final MainActivity a;
@@ -287,6 +307,7 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void requestNotify() { a.runOnUiThread(a::enableNotify); }
         @JavascriptInterface public void disableNotify() { a.runOnUiThread(a::disableNotify); }
+        @JavascriptInterface public void voiceSearch() { a.runOnUiThread(a::voiceSearch); }
         @JavascriptInterface public String appVersion() { return a.myVersionName(); }
         @JavascriptInterface public void checkUpdate() { a.runOnUiThread(() -> a.checkUpdate(true)); }
     }
@@ -391,6 +412,11 @@ public class MainActivity extends Activity {
             }
             filePicker.onReceiveValue(out);
             filePicker = null;
+            return;
+        }
+        if (req == REQ_VOICE) {
+            ArrayList<String> said = res == RESULT_OK && data != null ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
+            voiceToWeb(said, res == RESULT_CANCELED ? "cancel" : "");
             return;
         }
         super.onActivityResult(req, res, data);
