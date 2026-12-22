@@ -264,6 +264,9 @@ history 는 하루치가 쌓이면 꽤 커질 수 있어서 실시간 SSE 로 �
 - `dellot` 으로 지운 줄은 재고 목록에서도 빠진다.
 - **낙찰 뒤 10일이 지나면 자동 삭제**(`INV_KEEP_DAYS`, `pruneInv` — `rollover()` 와 함께 1분마다): 경매일(id 안 날짜) ≤ 오늘−10일인 줄을
   `state.inv` 에서 지운다(예: 11/01 낙찰 → 11/11 0시에 삭제). 🔒 고정한 줄은 지우지 않는다. 10일 지난 낙찰은 `addToInv`(불러오기 포함)로 새로 올리지 않는다.
+  다시 올려야 하면 **`낙찰 기록` 칩**(재고 관리, 2026-12-23 요청, `recHTML`): `GET /api/records` = 최근 40일 낙찰 줄 전부 + 손으로 지운 줄(`state.trash`)을 품목별로 접어 보여 주고,
+  체크 → 복귀 수량(기본 = 빠질 때 잔여 `state.lastLeft`, 모르면 낙찰 수량) → `N줄 재고로 복귀` = `invrestore` op `{items:[{id,left}]}`. 자동 삭제·전량 출고·줄 삭제 어느 쪽이든 되돌린다.
+  복귀한 줄은 `kept` 가 붙어 10일 자동 삭제에서 빠지고(전량 출고할 때까지 남음) 재고 표에 `복귀` 로 표시된다. 이미 재고에 있는 줄은 체크할 수 없다.
   출고 기록(shipped)·날짜별 기록(history)은 건드리지 않는다.
 - **경매 전 준비 양식** (2026-10-28 화면에서 지움 — 아래는 남은 코드 설명. 예전 '챙길 품목' 구역의 첫 표, `prepTable`/`PREP_ROWS`): 품목·규격 한 줄씩
   (빨강·노랑 파프리카 XL/L/M, 피망·홍피망·청양·홍청양·꽈리·홍고추(홍초) 특(L)/상(M), 롱그린·아삭이벌크 특/상, 아삭이팩)
@@ -318,6 +321,7 @@ curl localhost:3000/api/health
 - `GET  /api/history`       캘린더용 날짜별 요약 `{days:{"YYYY-MM-DD":{count, mkt:{시장명:줄수}}}}`
 - `GET  /api/history/:날짜` 그 날짜의 낙찰 줄 전체 `{date, lots:{id: 줄}}`
 - `GET  /api/shipped`       재고 관리 출고 기록 전체 `{rows:[줄]}`
+- `GET  /api/records`       낙찰 기록(최근 40일 + 손으로 지운 줄, 출고·삭제·마지막 잔여 포함) `{rows:[줄]}`
 - `GET  /api/push/key` · `POST /api/push/subscribe` · `POST /api/push/unsubscribe` · `POST /api/push/test` 웹 푸시
 - `GET  /api/notify` 안드로이드 앱 알림 서비스용 SSE (새 낙찰 때만 `event: lots`)
 - `POST /api/ordimg` 챙길 품목 주문 사진 올리기 · `GET /ordimg/파일` 사진 보기
@@ -336,7 +340,7 @@ curl localhost:3000/api/health
 - `prep` 준비 양식 한 칸(화면에서 뺌), `prepsave` 준비 양식 저장/다시 고치기, `fifo` 선입선출 목표·메모·확인
 - `split` 낙찰 줄 가게출·타출 수량
 - `transfer` 넘어온 대기 줄 이관(낙찰 내역 → 재고 관리), `invwait` 재고 줄을 대기로 이관(재고 관리 → 낙찰 내역)
-- `invlock` 재고 줄 고정/풀기, `invleft` 재고 관리 잔여 수량, `ship` 전량 출고, `unship` 출고 되돌리기, `invimport` 캘린더 기록에서 불러오기
+- `invrestore` 낙찰 기록에서 고른 줄을 재고로 복귀, `invlock` 재고 줄 고정/풀기, `invleft` 재고 관리 잔여 수량, `ship` 전량 출고, `unship` 출고 되돌리기, `invimport` 캘린더 기록에서 불러오기
 
 ## 손댈 때 주의할 점
 

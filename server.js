@@ -68,6 +68,10 @@ try {
 if (!state.history) state.history = {};
 if (!state.inv)     state.inv = {};
 if (!state.shipped) state.shipped = {};
+/* 실수 대비 — 손으로 지운 낙찰 줄(trash)과, 재고에서 빠질 때의 잔여 수량(lastLeft). 낙찰 기록 화면에서 재고로 되돌릴 때 쓴다.
+   둘 다 HISTORY_DAYS 지나면 pruneHistory 가 정리한다 */
+if (!state.trash) state.trash = {};
+if (!state.lastLeft) state.lastLeft = {};
 if (!state.pollers) state.pollers = {};
 if (!state.pickup)  state.pickup = {};    // 대기 표시 (오늘 작업용 — 새 작업 시작·낙찰 전체 삭제로 비운다)
 if (!state.need)    state.need = {};      // 품목별 거래처 필요분 — 낙찰 날짜 → 품목 → {"segyero|특": 수량, ...}
@@ -152,6 +156,10 @@ function pruneHistory() {
     const t = new Date(d + "T00:00:00+09:00").getTime();
     if (isNaN(t) || t < cutoff) delete state.round1[d];
   }
+  for (const box of [state.trash, state.lastLeft]) for (const id of Object.keys(box || {})) {
+    const t = new Date(String(id).split("|")[2] + "T00:00:00+09:00").getTime();
+    if (!(t >= cutoff)) delete box[id];
+  }
   for (const id of Object.keys(state.split || {})) {           // 가게출·타출도 그 날짜 기록과 함께 정리
     const t = new Date(String(id).split("|")[2] + "T00:00:00+09:00").getTime();
     if (!(t >= cutoff)) delete state.split[id];
@@ -187,10 +195,17 @@ const INV_KEEP_DAYS = 10;
 const invDay = r => { const d = String((r && r.id) || "").split("|")[2] || ""; return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : String((r && r.date) || ""); };
 function invExpireDay() { return new Date(Date.parse(today() + "T00:00:00Z") - INV_KEEP_DAYS * 864e5).toISOString().slice(0, 10); }
 const invExpired = r => { const d = invDay(r); return !!d && d <= invExpireDay(); };
+/* 날짜별 기록에서 그 줄 — 보통 id 안의 날짜에 있지만 날짜를 손으로 옮긴 줄은 다른 날짜에 있다 */
+function histLot(id) {
+  const d = String(id).split("|")[2];
+  if ((state.history[d] || {})[id]) return state.history[d][id];
+  for (const day of Object.values(state.history)) if (day[id]) return day[id];
+  return null;
+}
 function pruneInv() {
-  const gone = Object.values(state.inv).filter(r => invExpired(r) && !r.lock);
+  const gone = Object.values(state.inv).filter(r => invExpired(r) && !r.lock && !r.kept);   // 고정했거나 기록에서 되살린 줄은 남긴다
   if (!gone.length) return 0;
-  for (const r of gone) delete state.inv[r.id];
+  for (const r of gone) { state.lastLeft[r.id] = r.left; delete state.inv[r.id]; }
   return gone.length;
 }
 function addToInv(rows, now) {
@@ -233,7 +248,7 @@ const clients = new Set();
    자료에는 안 싣는다. 캘린더는 /api/history*, 재고 관리의 출고 기록은 /api/shipped 로
    필요할 때만 따로 받아간다. */
 const payload = () => {
-  const { history, shipped, pushSubs, devices, devGateSince, appNotify, ...rest } = state;
+  const { history, shipped, trash, lastLeft, pushSubs, devices, devGateSince, appNotify, ...rest } = state;
   return Object.assign({ build: BUILD, now: Date.now(), vision: !!VISION_KEY }, rest);   // 판 번호·서버 시각·글자 인식기 유무를 얹어 보낸다
 };
 /* 웹 푸시 구독의 사람 = 그 구독을 만든 승인 기기의 이름(없으면 구독 때 적은 이름) */
@@ -444,8 +459,31 @@ function applyOp(user, op, meta = {}) {
       bump(by, `재고 관리로 ${n}줄 불러옴 (${from}~${op.to || "오늘"})`);
       return;
     }
+    case "invrestore": {                             // 낙찰 기록에서 고른 줄을 재고로 되돌린다 (kept = 10일 자동 삭제에서 제외)
+      const done = [];
+      for (const x of (Array.isArray(op.items) ? op.items : [op]).slice(0, 200)) {
+        const id = String((x && x.id) || "");
+        if (!id || state.inv[id]) continue;            // 이미 재고에 있으면 그대로
+        const src = histLot(id) || state.trash[id] || state.shipped[id];
+        if (!src) continue;
+        const { shippedAt, shippedBy, delAt, delBy, left: _l, lock, wait, carry, ...lot } = src;
+        const qty = Number(lot.qty) || 0, want = x.left == null ? qty : Math.round(Number(x.left) || 0);
+        const left = Math.max(0, Math.min(qty, want));
+        if (state.trash[id]) {                         // 손으로 지운 줄은 날짜별 기록에도 다시 넣는다
+          if (lot.date && !histLot(id)) (state.history[lot.date] = state.history[lot.date] || {})[id] = lot;
+          delete state.trash[id];
+        }
+        delete state.shipped[id]; delete state.lastLeft[id];
+        state.inv[id] = Object.assign({}, lot, { left, inAt: now, kept: { by, at: now } });
+        done.push(state.inv[id]);
+      }
+      if (!done.length) return;
+      bump(by, done.length === 1 ? `재고로 복귀 · 잔여 ${done[0].left}/${done[0].qty}` : "재고로 복귀", done);
+      return;
+    }
     case "invclear": {                               // 재고 관리 목록만 전부 비운다 (캘린더 기록·출고 기록은 남는다)
       const n = Object.keys(state.inv).length;
+      for (const r of Object.values(state.inv)) state.lastLeft[r.id] = r.left;
       state.inv = {};
       bump(by, `재고 관리 목록 ${n}줄 전부 삭제`);
       return;
@@ -468,6 +506,7 @@ function applyOp(user, op, meta = {}) {
     case "ship": {                                   // 전량 출고 — 목록에서 빼서 출고 기록으로 옮긴다
       const it = state.inv[op.id];
       if (!it || it.lock) return;                    // 고정(체크)한 줄은 출고하지 않는다
+      state.lastLeft[op.id] = it.left;
       delete state.inv[op.id];
       state.shipped[op.id] = Object.assign({}, it, { left: 0, shippedAt: now, shippedBy: by });
       pruneShipped();
@@ -662,6 +701,8 @@ function applyOp(user, op, meta = {}) {
     case "dellot": {                                 // 잘못 들어간 낙찰 줄 하나만 지운다 (오늘 목록 + 그 날짜 기록 모두에서)
       const lot = state.lots[op.id];
       if (!lot || (state.inv[op.id] && state.inv[op.id].lock)) return;   // 재고에서 고정(체크)한 줄은 지우지 않는다
+      state.trash[op.id] = Object.assign({}, lot, { delAt: now, delBy: by });     // 실수로 지웠을 때 낙찰 기록에서 되돌린다
+      if (state.inv[op.id]) state.lastLeft[op.id] = state.inv[op.id].left;
       delete state.lots[op.id];
       delete state.got[op.id];
       delete state.lotnotes[op.id];
@@ -788,7 +829,7 @@ const server = http.createServer((req, res) => {
   }
   /* 승인된 기기만 자료를 본다. (/api/health·/api/app·/api/push/key·/api/notify·화면 파일은 그대로 열어 둔다 —
      /api/notify 는 안드로이드 앱의 알림 서비스가 쿠키 없이 붙는 곳이라 막으면 알림이 끊긴다) */
-  const GATED = ["/api/push/app", "/api/state", "/api/stream", "/api/history", "/api/itemstats", "/api/shipped", "/api/ordimg", "/api/push/subscribe", "/api/push/test", "/api/ocr"];
+  const GATED = ["/api/push/app", "/api/state", "/api/stream", "/api/history", "/api/itemstats", "/api/shipped", "/api/records", "/api/ordimg", "/api/push/subscribe", "/api/push/test", "/api/ocr"];
   if (GATED.some(g => u.pathname === g || u.pathname.startsWith(g + "/")) || u.pathname.startsWith("/ordimg/")) {
     const d = devOf(req);
     if (!devOK(d)) return denyJSON(res, d);
@@ -894,6 +935,23 @@ const server = http.createServer((req, res) => {
     }
     const rows = Object.entries(agg).map(([k, qty]) => { const [item, date] = k.split("\u0000"); return { item, date, qty }; });
     res.writeHead(200, { "Content-Type": TYPES[".json"] });
+    return res.end(JSON.stringify({ ok: true, rows }));
+  }
+
+  /* 재고 관리 '낙찰 기록' — 최근 40일 낙찰 줄 전부 + 손으로 지운 줄. 출고·삭제·마지막 잔여 수량을 붙여 준다 */
+  if (u.pathname === "/api/records") {
+    const rows = [], seen = new Set();
+    const put = (r, x) => {
+      if (!r || !r.id || seen.has(r.id)) return;
+      seen.add(r.id);
+      const sh = state.shipped[r.id], o = { id: r.id, mkt: r.mkt, no: r.no, item: r.item, who: r.who, unit: r.unit, grade: r.grade, qty: r.qty, price: r.price, date: r.date };
+      if (sh) { o.shippedAt = sh.shippedAt; o.shippedBy = sh.shippedBy; }
+      if (state.lastLeft[r.id] != null) o.lastLeft = state.lastLeft[r.id];
+      rows.push(Object.assign(o, x));
+    };
+    for (const day of Object.values(state.history)) for (const r of Object.values(day)) put(r);
+    for (const r of Object.values(state.trash)) put(r, { delAt: r.delAt, delBy: r.delBy });
+    res.writeHead(200, { "Content-Type": TYPES[".json"], "Cache-Control": "no-store" });
     return res.end(JSON.stringify({ ok: true, rows }));
   }
 
