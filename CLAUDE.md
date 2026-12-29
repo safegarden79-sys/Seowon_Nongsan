@@ -82,6 +82,8 @@ poller 가 그 역할을 대신하게 되어 앱에서 완전히 제거했습니
   관리자 폰의 웹 푸시(구독에 `dev` id 를 같이 저장해 관리자 기기만 골라 보낸다). 낙찰 표 아래 `🔐 기기 관리`(`#devbtn` → `#devsheet`):
   기기마다 이름·모델·요청/마지막 접속 시각·확인 번호 + `수락`·`거절/승인 해제`·`목록에서 지우기`(`POST /api/dev/decide {id, act: ok|no|del}`).
   해제하면 그 폰의 실시간 연결을 바로 끊는다(`dropDevice`).
+- **마지막 접속(`seen`)**: 쿠키가 붙은 요청마다(`devOf`) 고치고, 앱을 켜 둔 동안(SSE 연결이 살아 있는 동안)은 2분마다(`SEEN_TICK_MS`) 지금으로 고친다.
+  seen 만 바뀐 것은 5분에 한 번(`SEEN_SAVE_MS`, `seenDirty` 일 때만) 저장한다 — 요청마다 저장하지 않고, 재시작해도 되돌아가지 않는다.
 - **승인된 폰이 이름을 바꾸면 다시 승인 대기**가 된다(다른 사람 이름, 특히 호열로 바꿔 관리자가 되는 것을 막음). 조작(op)의 사람 이름은 서버가 그 기기의 이름으로 적는다.
 - 막는 곳: `/api/state`·`/api/stream`·`/api/history*`·`/api/itemstats`·`/api/shipped`·`/api/ordimg`·`/ordimg/*`·`/api/push/subscribe|test`·`/api/op`.
   열어 둔 곳: 화면 파일, `/api/health`, `/api/app`, `/api/push/key`, `/api/notify`(안드로이드 앱 알림 서비스는 쿠키가 없어 막으면 알림이 끊긴다).

@@ -234,7 +234,9 @@ pruneShipped();
 
 /* 매 변경마다 즉시 저장한다. 임시 파일에 쓴 뒤 바꿔치기해서
    저장 도중 서버가 꺼져도 자료가 깨지지 않는다. */
+let seenDirty = false;   // 기기 '마지막 접속'(seen)만 바뀌고 아직 저장 안 됨
 function persist() {
+  seenDirty = false;
   try {
     const tmp = DATA + ".tmp";
     fs.writeFileSync(tmp, JSON.stringify(state));
@@ -269,7 +271,7 @@ function cookieOf(req, k) {
 function devOf(req) {
   const id = cookieOf(req, "sdev");
   const d = id && state.devices[id];
-  if (d) d.seen = Date.now();
+  if (d) { d.seen = Date.now(); seenDirty = true; }
   return d ? Object.assign({ id }, d) : null;
 }
 const devOK = d => !!(d && d.status === "ok");
@@ -1096,6 +1098,20 @@ function backup() {
 }
 backup();
 setInterval(backup, 6 * 3600e3);
+
+/* ---------- 기기 '마지막 접속' 갱신 (2026-12-29) ----------
+   앱을 켜 둔 폰은 실시간 연결(SSE) 하나로 계속 자료를 받아서, 요청을 새로 보내지 않는 동안 seen 이 멈춰 있었다.
+   → 연결이 살아 있는 기기는 SEEN_TICK_MS 마다 seen 을 지금으로 고친다.
+   seen 만 바뀐 것은 매번 저장하지 않고, SEEN_SAVE_MS 마다 한 번(바뀐 게 있을 때만) 저장한다 → 재시작해도 되돌아가지 않는다. */
+const SEEN_TICK_MS = 2 * 60e3, SEEN_SAVE_MS = 5 * 60e3;
+setInterval(() => {
+  const now = Date.now();
+  for (const res of clients) {
+    const d = res.dev && state.devices[res.dev.id];
+    if (d) { d.seen = now; seenDirty = true; }
+  }
+}, SEEN_TICK_MS);
+setInterval(() => { if (seenDirty) persist(); }, SEEN_SAVE_MS);
 
 /* ---------- 하루가 지나면 지난 낙찰을 재고 관리로 ----------
    경매일 = 경매가 끝나는 날(수집기 auction_date 와 같은 규칙: 한국 시간 15시 이후는 내일).
