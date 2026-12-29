@@ -451,6 +451,10 @@ table.xl.inv .ckb{width:26px}
 table.xl.inv .left{gap:2px}
 table.xl.inv .left button{width:21px}
 table.xl.inv .left .lv{min-width:30px;font-size:12px}
+/* 재고 표: 수량을 바꾼 줄(잔여 ≠ 낙찰 수량)만 굵게 — 2026-12-29 요청. 나머지 줄은 보통 굵기 */
+table.xl.inv tbody td,table.xl.inv tbody td.xw,table.xl.inv tbody .price,table.xl.inv tbody .left .lv{font-weight:400}
+table.xl.inv tbody tr.chg td,table.xl.inv tbody tr.chg td.xw,table.xl.inv tbody tr.chg .price,table.xl.inv tbody tr.chg .left .lv{font-weight:800}
+table.xl.inv tbody tr.chg td .sm{font-weight:700}
 table.xl tr.locked button:disabled{opacity:.35}
 table.xl tr.locked .shipbtn:disabled{opacity:1;background:#E8EAED;color:#5F6368;border-color:#E8EAED}
 table.xl tr.got td.qn{text-decoration:none}
@@ -1598,6 +1602,8 @@ const INV_CATS=["고추","파프리카·피망","버섯","기타"];
 /* 품목별 묶음 — 품목은 큰 갈래(고추 → 파프리카·피망 → …) 다음 이름 순 */
 /* 낙찰번호 오름차순 (숫자로 비교 — 서울 880100, 동화 030102 처럼 자릿수·앞자리 0이 달라도). 같으면 시장·단가 순 */
 const noNum=l=>{const n=parseInt(String(l.no||"").replace(/\D/g,""),10); return isNaN(n)?Infinity:n;};
+// 재고 관리에서 수량을 바꾼 줄 = 잔여 수량이 낙찰 수량과 다른 줄(굵게 표시, 2026-12-29 요청)
+const invChanged=l=>(Number(l.left)||0)!==(Number(l.qty)||0);
 const byLotNo=(a,b)=>(noNum(a)-noNum(b))||String(a.no||"").localeCompare(String(b.no||""))||String(a.mkt||"").localeCompare(String(b.mkt||""),"ko")||(a.price-b.price);
 /* byNo=true: 낙찰 내역 표 — 품목 안 낙찰번호 오름차순. 아니면(재고 관리·출고 기록·엑셀) 단가 오름차순 */
 /* 재고: 최신 낙찰(경매일 늦은 것)이 위, 아래로 갈수록 오래된 낙찰. 같은 날은 경매 번호 늦은 것이 위 */
@@ -1768,7 +1774,7 @@ function renderInv(){
       <div class="invgh"><b>${esc(g.title)}</b><span class="tnum">${g.rows.length}줄 · 잔여 ${g.left}/${g.qty} · 소요 ${won(g.amt)}원</span></div>
       <div class="xwrap"><table class="xl inv"><thead><tr>
         <th class="ck" title="체크하면 고정 — 풀기 전엔 수정·출고·삭제 안 됨">🔒</th><th class="xw">생산자<br>낙찰일 ▼</th><th>규격</th><th>수량</th><th>단가<br>소요금액</th><th>잔여 수량</th><th>출고</th><th class="wth">대기</th>
-      </tr></thead><tbody>${g.rows.map(l=>`<tr data-id="${esc(l.id)}" class="${[l.left>0?"":"zero",mkCls(l),isReauc(l)?"reauc":"",l.lock?"locked":""].join(" ")}">
+      </tr></thead><tbody>${g.rows.map(l=>`<tr data-id="${esc(l.id)}" class="${[l.left>0?"":"zero",mkCls(l),isReauc(l)?"reauc":"",l.lock?"locked":"",invChanged(l)?"chg":""].join(" ")}">
         <td class="ck"><button class="ckb" data-iact="lock" aria-label="${l.lock?"고정 풀기":"고정"}" title="${l.lock?esc((l.lock.by||"")+" 고정 · 탭하면 풀기"):"탭하면 고정"}"><i>✓</i></button></td>
         <td class="xw">${esc(l.who||"-")}<span class="sm">${esc(mktShort(l.mkt))} · ${esc(mmdd(l.date))}${l.kept?" 복귀":""}</span></td>
         <td class="c">${esc(unitTxt(l.unit))}<span class="sm">${esc(l.grade||"")}</span></td>
