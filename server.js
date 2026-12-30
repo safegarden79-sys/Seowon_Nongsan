@@ -510,18 +510,25 @@ function applyOp(user, op, meta = {}) {
       if (!it || it.lock) return;                    // 고정(체크)한 줄은 출고하지 않는다
       state.lastLeft[op.id] = it.left;
       delete state.inv[op.id];
-      state.shipped[op.id] = Object.assign({}, it, { left: 0, shippedAt: now, shippedBy: by });
+      state.shipped[op.id] = Object.assign({}, it, { left: 0, leftBefore: Number(it.left) || 0, shippedAt: now, shippedBy: by });
       pruneShipped();
       bump(by, `전량 출고`, it);
       return;
     }
-    case "unship": {                                 // 전량 출고를 잘못 눌렀을 때 되돌린다
+    case "unship": {                                 // 전량 출고를 잘못 눌렀을 때 되돌린다 — 출고 직전 잔여 그대로, 한 번만
       const it = state.shipped[op.id];
-      if (!it) return;
+      if (!it || state.inv[op.id]) return;           // 이미 되돌렸거나(출고 기록에 없음) 재고에 있으면 아무것도 안 한다
       delete state.shipped[op.id];
-      const { shippedAt, shippedBy, ...rest } = it;
-      state.inv[op.id] = Object.assign(rest, { left: Number(it.qty) || 0 });
-      bump(by, `출고 되돌림`, it);
+      const { shippedAt, shippedBy, leftBefore, left: _l, lock, wait, ...rest } = it;
+      const qty = Number(it.qty) || 0;
+      /* 출고 직전 잔여: 새 출고 기록은 leftBefore, 예전 기록은 lastLeft(출고 때 남겨 둔 값), 둘 다 없으면 낙찰 수량 */
+      const before = leftBefore != null ? leftBefore : state.lastLeft[op.id] != null ? state.lastLeft[op.id] : qty;
+      const left = Math.max(0, Math.min(qty, Math.round(Number(before) || 0)));
+      delete state.lastLeft[op.id];
+      const row = Object.assign(rest, { left, unshipped: { by, at: now } });
+      if (invExpired(row)) row.kept = { by, at: now };   // 낙찰 10일이 지난 줄은 되돌리자마자 자동 삭제되지 않게
+      state.inv[op.id] = row;
+      bump(by, `전량 출고 되돌림 · 잔여 ${left}/${qty}`, row);
       return;
     }
     case "ordtext": {                                // 챙길 품목 — 거래처 주문 글 (붙여 넣은 그대로)
