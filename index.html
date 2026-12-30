@@ -667,6 +667,12 @@ tr.mk-dong .waitb:active{background:var(--dong-pick);color:#FFFFFF}
 .unshipbtn{padding:5px 7px;border-radius:7px;font-size:11px;font-weight:700;border:1px solid var(--line);
   background:var(--surface2);color:var(--muted);white-space:nowrap}
 .importbox{display:flex;gap:6px;align-items:flex-end;margin-bottom:10px}
+/* 전량 출고 직후 화면 아래에 잠깐 뜨는 '되돌리기' 띠 (undoShip) */
+#undobar{position:fixed;left:10px;right:10px;bottom:calc(64px + env(safe-area-inset-bottom));z-index:60;display:flex;align-items:center;gap:8px;
+  padding:10px 10px 10px 14px;border-radius:12px;background:#1f2937;color:#fff;font-size:13px;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+#undobar span{flex:1;min-width:0;line-height:1.35}
+#undobar button{flex:none;padding:8px 12px;border-radius:9px;border:0;background:#f59e0b;color:#111;font-weight:800;font-size:13px}
+#undobar button.x{background:transparent;color:#cbd5e1;padding:8px 6px;font-weight:600}
 .importbox>div{flex:1}
 .importbox input{padding:8px 10px}
 .importbox button{flex:0 0 auto;padding:10px 12px;border-radius:9px;font-size:12px;font-weight:800;border:0;
@@ -1940,6 +1946,26 @@ function invCSV(prep){
   setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
 
+/* 전량 출고 직후 30초 동안 화면 아래에 '되돌리기' 띠를 띄운다. 누르면 unship — 서버가 출고 직전 잔여로 한 번만 되돌린다.
+   30초가 지나도 '출고 기록' 칩의 되돌리기로 언제든 되돌릴 수 있다. */
+let undoTimer=0;
+function showUndoShip(id,이름,left,qty){
+  hideUndoShip();
+  const bar=document.createElement("div"); bar.id="undobar";
+  bar.innerHTML=`<span><b>${esc(이름)}</b> 전량 출고했습니다. (잔여 ${left}/${qty})</span><button data-u="undo">되돌리기</button><button class="x" data-u="x" aria-label="닫기">✕</button>`;
+  bar.addEventListener("click",e=>{
+    const b=e.target.closest("button"); if(!b) return;
+    if(b.dataset.u==="undo"){
+      pushOp({t:"unship",id});
+      shippedRows=shippedRows&&shippedRows.filter(x=>x.id!==id);
+      invStat(`'${이름}' 전량 출고를 되돌렸습니다. 잔여 ${left}/${qty}`);
+    }
+    hideUndoShip(); render();
+  });
+  document.body.appendChild(bar);
+  undoTimer=setTimeout(hideUndoShip,30000);
+}
+function hideUndoShip(){ clearTimeout(undoTimer); const b=document.getElementById("undobar"); if(b) b.remove(); }
 const invStat=t=>{const el=document.getElementById("invstat"); if(el)el.textContent=t||"";};
 function onInvClick(e){
   /* 준비 양식 칸 단위 바꾸기: 수량 ↔ kg. 적힌 숫자는 그대로 두고 단위만 바꾼다(수량으로 바꾸면 반올림) */
@@ -2010,9 +2036,11 @@ function onInvClick(e){
   const id=tr.dataset.id;
   if(act==="unship"){
     const l=(shippedRows||[]).find(x=>x.id===id); if(!l)return;
-    if(!confirm(`'${normItem(l.item)} · ${l.who||""}' 출고를 되돌려 재고 목록으로 다시 올립니다.`)) return;
+    const back=l.leftBefore!=null?l.leftBefore:l.qty;
+    if(!confirm(`'${normItem(l.item)} · ${l.who||""}' 전량 출고를 되돌립니다.\n재고 목록에 잔여 ${back}/${l.qty}${l.leftBefore!=null?"(출고 직전 수량)":""}로 다시 올라갑니다.`)) return;
     pushOp({t:"unship",id});
     shippedRows=(shippedRows||[]).filter(x=>x.id!==id);
+    invStat(`'${normItem(l.item)} · ${l.who||""}' 출고를 되돌려 재고로 올렸습니다.`);
     return render();
   }
   const l=(state.inv||{})[id]; if(!l)return;
@@ -2039,9 +2067,10 @@ function onInvClick(e){
   } else if(act==="ship"){
     const 이름=`${normItem(l.item)} · ${l.who||""}`;
     if(!confirm(`'${이름}' (${l.qty}개 · ${won(lotAmt(l))}원)\n전량 출고 처리합니다.\n목록에서 빠지고 출고 기록으로 옮겨집니다.`)) return;
-    if(shippedRows) shippedRows=shippedRows.concat([Object.assign({},l,{left:0,shippedAt:Date.now(),shippedBy:me||"나"})]);
+    if(shippedRows) shippedRows=shippedRows.concat([Object.assign({},l,{left:0,leftBefore:l.left,shippedAt:Date.now(),shippedBy:me||"나"})]);
     pushOp({t:"ship",id});
-    invStat(`'${이름}' 전량 출고 — 출고 기록으로 옮겼습니다.`);
+    invStat(`'${이름}' 전량 출고 — 출고 기록으로 옮겼습니다. 잘못 눌렀으면 '출고 기록'에서 되돌리기.`);
+    showUndoShip(id,이름,l.left,l.qty);
   }
 }
 
